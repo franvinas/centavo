@@ -1,8 +1,18 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { LogOut, Send, Check, Coins, Hash, Languages } from "lucide-react";
+import {
+  LogOut,
+  Send,
+  Check,
+  Coins,
+  Hash,
+  Languages,
+  Grid3X3,
+  ChevronRight,
+} from "lucide-react";
 import { TagManager, type TagSummary } from "@/components/settings/tag-manager";
 import { PageHeader } from "@/components/layout/page-header";
 import { useTranslations } from "next-intl";
@@ -30,9 +40,14 @@ interface SettingsClientProps {
     telegramChatId: string | null;
   };
   tags?: TagSummary[];
+  categoryCount?: number;
 }
 
-export function SettingsClient({ user, tags = [] }: SettingsClientProps) {
+export function SettingsClient({
+  user,
+  tags = [],
+  categoryCount = 0,
+}: SettingsClientProps) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [name, setName] = useState(user.name);
@@ -195,6 +210,27 @@ export function SettingsClient({ user, tags = [] }: SettingsClientProps) {
             </button>
           ))}
         </div>
+      </section>
+
+      {/* Categories — the mobile bottom nav has no Categories tab, so this is
+          the way in on phones. Desktop also keeps the sidebar link. */}
+      <section className={card} data-slot="categories-section">
+        <SectionTitle icon={Grid3X3}>{t("categories")}</SectionTitle>
+        <p className="text-text-secondary mb-4 text-sm">
+          {t("categoriesHint")}
+        </p>
+        <Link
+          href="/categories"
+          className="border-border-subtle hover:bg-bg-muted/70 flex h-12 items-center justify-between gap-3 rounded-xl border px-4 transition-colors active:opacity-70 md:h-11"
+        >
+          <span className="text-text-primary text-sm font-semibold">
+            {t("manageCategories")}
+          </span>
+          <span className="text-text-tertiary flex items-center gap-1 text-sm">
+            {t("categoryCount", { count: categoryCount })}
+            <ChevronRight className="h-4 w-4" />
+          </span>
+        </Link>
       </section>
 
       {/* Tags */}

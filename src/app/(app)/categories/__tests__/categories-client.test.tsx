@@ -167,3 +167,13 @@ describe("reordering", () => {
     ).toBeInTheDocument();
   });
 });
+
+describe("navigation back to settings", () => {
+  it("links back to Settings, where mobile users open categories from", () => {
+    const { container } = render(<CategoriesClient initialCategories={[]} />);
+    const back = container.querySelector('[data-slot="back-to-settings"]');
+
+    expect(back?.getAttribute("href")).toBe("/settings");
+    expect(back?.textContent).toBe("Settings");
+  });
+});
