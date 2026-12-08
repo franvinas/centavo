@@ -10,7 +10,7 @@
   --bg-muted: #edecea;
   --text-primary: #1a1918;
   --text-secondary: #6d6c6a;
-  --text-tertiary: #9c9b99;
+  --text-tertiary: #71706c;
   --border-subtle: #e5e4e1;
   --accent-primary: #3d8a5a;
   --accent-hover: #347a4f;
@@ -18,7 +18,7 @@
   --accent-soft: #eaf4ee;
   --accent-warm: #d89575;
   --status-positive: #4d9b6a;
-  --status-negative: #c4654c;
+  --status-negative: #ae513a;
   --status-warning: #d4a64a;
 
   /* shadcn/ui variables */
@@ -37,7 +37,7 @@
   --muted-foreground: #6d6c6a;
   --accent: #edecea;
   --accent-foreground: #1a1918;
-  --destructive: #c4654c;
+  --destructive: #ae513a;
   --border: #e5e4e1;
   --input: #e5e4e1;
   --ring: #3d8a5a;
@@ -172,7 +172,7 @@ h6 {
 /* Native selects: consistent chevron and spacing across browsers */
 select.select-native {
   appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%239c9b99' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2371706c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 0.75rem center;
   padding-right: 2.25rem;

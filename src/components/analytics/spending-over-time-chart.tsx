@@ -95,7 +95,7 @@ export function SpendingOverTimeChart({
         <CartesianGrid vertical={false} stroke="#e5e4e1" strokeDasharray="0" />
         <XAxis
           dataKey="label"
-          tick={{ fontSize: 11, fill: "#9c9b99" }}
+          tick={{ fontSize: 11, fill: "#71706c" }}
           tickLine={false}
           axisLine={false}
           tickMargin={8}
@@ -103,7 +103,7 @@ export function SpendingOverTimeChart({
           minTickGap={4}
         />
         <YAxis
-          tick={{ fontSize: 11, fill: "#9c9b99" }}
+          tick={{ fontSize: 11, fill: "#71706c" }}
           tickLine={false}
           axisLine={false}
           width="auto"
