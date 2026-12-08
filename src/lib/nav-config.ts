@@ -16,6 +16,7 @@ export interface NavItem {
 
 export const mobileNavItems: NavItem[] = [
   { labelKey: "nav.home", href: "/dashboard", icon: Home },
+  { labelKey: "nav.expenses", href: "/expenses", icon: List },
   { labelKey: "nav.analytics", href: "/analytics", icon: BarChart3 },
   { labelKey: "nav.categories", href: "/categories", icon: Grid3X3 },
   { labelKey: "nav.settings", href: "/settings", icon: Settings },

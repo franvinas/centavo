@@ -2,6 +2,7 @@
   "nav": {
     "home": "Home",
     "dashboard": "Dashboard",
+    "expenses": "Expenses",
     "allExpenses": "All Expenses",
     "categories": "Categories",
     "analytics": "Analytics",

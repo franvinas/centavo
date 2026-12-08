@@ -2,6 +2,7 @@
   "nav": {
     "home": "Inicio",
     "dashboard": "Panel",
+    "expenses": "Gastos",
     "allExpenses": "Todos los gastos",
     "categories": "Categorías",
     "analytics": "Análisis",
