@@ -106,10 +106,11 @@ export function ExpenseCard({ expense }: ExpenseCardProps) {
         color={expense.category.color}
       />
 
-      {/* Description keeps a minimum width; a very long amount wraps below. */}
+      {/* The amount stays beside the description down to ~4.5rem of name (enough
+          for ARS millions on a 360px phone); only larger amounts wrap below. */}
       <div className="pointer-events-none flex min-w-0 flex-1 flex-wrap items-center justify-end gap-x-3 gap-y-1">
         {/* Description + meta */}
-        <div className="min-w-0 flex-[1_1_7rem]">
+        <div className="min-w-0 flex-[1_1_4.5rem]">
           <p className="text-text-primary truncate text-[15px] leading-snug font-medium">
             {expense.description}
           </p>
