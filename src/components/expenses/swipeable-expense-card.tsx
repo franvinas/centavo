@@ -22,6 +22,7 @@ export function SwipeableExpenseCard({ expense }: SwipeableExpenseCardProps) {
   const [deleteDrawerOpen, setDeleteDrawerOpen] = useState(false);
   const [translateX, setTranslateX] = useState(0);
   const [isRevealed, setIsRevealed] = useState(false);
+  const [error, setError] = useState("");
   const t = useTranslations("expenses");
 
   const touchStartX = useRef(0);
@@ -77,65 +78,86 @@ export function SwipeableExpenseCard({ expense }: SwipeableExpenseCardProps) {
     }
   }
 
+  function closeSwipe() {
+    setTranslateX(0);
+    setIsRevealed(false);
+  }
+
   function handleDelete() {
+    setError("");
     startTransition(async () => {
-      await deleteExpense(expense.id);
-      setDeleteDrawerOpen(false);
-      router.refresh();
+      try {
+        await deleteExpense(expense.id);
+        setDeleteDrawerOpen(false);
+        router.refresh();
+      } catch {
+        setDeleteDrawerOpen(false);
+        closeSwipe();
+        setError(t("deleteError"));
+      }
     });
   }
 
   function handleDeleteClick() {
+    setError("");
     setDeleteDrawerOpen(true);
   }
 
   function handleCardClick() {
     // If revealed, close on tap instead of navigating
-    if (isRevealed) {
-      setTranslateX(0);
-      setIsRevealed(false);
-    }
+    if (isRevealed) closeSwipe();
   }
 
   return (
-    <div className="relative overflow-hidden rounded-xl md:hidden">
-      {/* Delete action background */}
-      <div
-        className="bg-status-negative absolute inset-y-0 right-0 flex w-[100px] items-center justify-center rounded-r-xl transition-opacity"
-        style={{ opacity: translateX === 0 ? 0 : 1 }}
-      >
-        <button
-          onClick={handleDeleteClick}
-          disabled={isPending}
-          className="flex h-full w-full items-center justify-center"
-          aria-label={t("deleteExpense")}
+    <>
+      <div className="relative overflow-hidden rounded-xl md:hidden">
+        {/* Delete action background */}
+        <div
+          className="bg-status-negative absolute inset-y-0 right-0 flex w-[100px] items-center justify-center rounded-r-xl transition-opacity"
+          style={{ opacity: translateX === 0 ? 0 : 1 }}
         >
-          <Trash2 className="h-5 w-5 text-white" />
-        </button>
+          <button
+            onClick={handleDeleteClick}
+            disabled={isPending}
+            className="flex h-full w-full items-center justify-center"
+            aria-label={t("deleteExpense")}
+          >
+            <Trash2 className="h-5 w-5 text-white" />
+          </button>
+        </div>
+
+        {/* Swipeable card */}
+        <div
+          className="bg-bg-surface relative transition-transform ease-out"
+          style={{
+            transform: `translateX(${translateX}px)`,
+            transitionDuration: isSwiping ? "0ms" : "150ms",
+          }}
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
+          onTouchEnd={handleTouchEnd}
+          onClick={handleCardClick}
+        >
+          <ExpenseCard expense={expense} />
+        </div>
+
+        <DeleteConfirmDrawer
+          open={deleteDrawerOpen}
+          onOpenChange={setDeleteDrawerOpen}
+          onConfirm={handleDelete}
+          title={t("confirmDelete")}
+          isDeleting={isPending}
+        />
       </div>
 
-      {/* Swipeable card */}
-      <div
-        className="bg-bg-surface relative transition-transform ease-out"
-        style={{
-          transform: `translateX(${translateX}px)`,
-          transitionDuration: isSwiping ? "0ms" : "150ms",
-        }}
-        onTouchStart={handleTouchStart}
-        onTouchMove={handleTouchMove}
-        onTouchEnd={handleTouchEnd}
-        onClick={handleCardClick}
-      >
-        <ExpenseCard expense={expense} />
-      </div>
-
-      <DeleteConfirmDrawer
-        open={deleteDrawerOpen}
-        onOpenChange={setDeleteDrawerOpen}
-        onConfirm={handleDelete}
-        title={t("confirmDelete")}
-        isDeleting={isPending}
-      />
-    </div>
+      {error && (
+        <p
+          role="alert"
+          className="bg-status-negative/10 text-status-negative mx-2 mt-1 mb-2 rounded-xl px-4 py-2.5 text-sm md:hidden"
+        >
+          {error}
+        </p>
+      )}
+    </>
   );
 }
