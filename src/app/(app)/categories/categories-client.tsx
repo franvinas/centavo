@@ -1,8 +1,9 @@
 "use client";
 
 import { useState, useTransition, type CSSProperties } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { GripVertical, Plus, Pencil, Trash2 } from "lucide-react";
+import { ChevronLeft, GripVertical, Plus, Pencil, Trash2 } from "lucide-react";
 import {
   DndContext,
   KeyboardSensor,
@@ -199,6 +200,15 @@ export function CategoriesClient({ initialCategories }: CategoriesClientProps) {
 
   return (
     <div className="animate-page-in space-y-5 md:space-y-6">
+      {/* On mobile, categories are reached from Settings (no bottom-nav tab). */}
+      <Link
+        href="/settings"
+        data-slot="back-to-settings"
+        className="text-text-secondary hover:text-text-primary -ml-1 inline-flex h-9 items-center gap-0.5 text-sm font-medium md:hidden"
+      >
+        <ChevronLeft className="h-4 w-4" />
+        {t("backToSettings")}
+      </Link>
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <PageHeader
           title={t("title")}

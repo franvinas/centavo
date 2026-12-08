@@ -4,15 +4,21 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Plus } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { mobileNavItems } from "@/lib/nav-config";
+import { mobileNavItems, type NavItem } from "@/lib/nav-config";
 
 // Full-screen form routes render their own header and close button.
 function isFormRoute(pathname: string) {
   return /^\/expenses\/[^/]+$/.test(pathname);
 }
 
-function isActive(pathname: string, href: string) {
+function matchesRoute(pathname: string, href: string) {
   return pathname === href || pathname.startsWith(`${href}/`);
+}
+
+function isActive(pathname: string, item: NavItem) {
+  return [item.href, ...(item.activeFor ?? [])].some((href) =>
+    matchesRoute(pathname, href),
+  );
 }
 
 export function MobileNav() {
@@ -21,8 +27,8 @@ export function MobileNav() {
 
   if (isFormRoute(pathname)) return null;
 
-  // Split items around the center FAB. With an odd count the extra tab goes
-  // left; each side gets half the bar so the FAB stays centered.
+  // Split items around the center FAB: two tabs per side, each side taking
+  // half the bar, so every tab gets the same width and the FAB stays centered.
   const half = Math.ceil(mobileNavItems.length / 2);
   const leftItems = mobileNavItems.slice(0, half);
   const rightItems = mobileNavItems.slice(half);
@@ -37,7 +43,7 @@ export function MobileNav() {
               href={item.href}
               label={t(item.labelKey)}
               icon={item.icon}
-              active={isActive(pathname, item.href)}
+              active={isActive(pathname, item)}
             />
           ))}
         </NavGroup>
@@ -60,7 +66,7 @@ export function MobileNav() {
               href={item.href}
               label={t(item.labelKey)}
               icon={item.icon}
-              active={isActive(pathname, item.href)}
+              active={isActive(pathname, item)}
             />
           ))}
         </NavGroup>

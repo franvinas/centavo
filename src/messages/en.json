@@ -159,7 +159,8 @@
       "Gift": "Gifts",
       "BookOpen": "Books",
       "Briefcase": "Work"
-    }
+    },
+    "backToSettings": "Settings"
   },
   "analytics": {
     "title": "Analytics",
@@ -209,6 +210,10 @@
     "saveError": "Unable to save changes. Please try again.",
     "connectionError": "Unable to update the Telegram connection. Please try again.",
     "name": "Display name",
+    "categories": "Categories",
+    "categoriesHint": "Create, edit, reorder or delete your expense categories.",
+    "manageCategories": "Edit categories",
+    "categoryCount": "{count, plural, =1 {# category} other {# categories}}",
     "tags": "Tags",
     "tagsHint": "Rename, merge or delete your tags. An expense with several tags counts toward each of them.",
     "noTags": "You haven't used any tags yet. Add them when creating an expense.",

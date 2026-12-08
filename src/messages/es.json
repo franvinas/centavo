@@ -159,7 +159,8 @@
       "Gift": "Regalos",
       "BookOpen": "Libros",
       "Briefcase": "Trabajo"
-    }
+    },
+    "backToSettings": "Ajustes"
   },
   "analytics": {
     "title": "Análisis",
@@ -209,6 +210,10 @@
     "saveError": "No se pudieron guardar los cambios. Intentá de nuevo.",
     "connectionError": "No se pudo actualizar la conexión con Telegram. Intentá de nuevo.",
     "name": "Nombre",
+    "categories": "Categorías",
+    "categoriesHint": "Creá, editá, ordená o eliminá las categorías de tus gastos.",
+    "manageCategories": "Editar categorías",
+    "categoryCount": "{count, plural, =1 {# categoría} other {# categorías}}",
     "tags": "Tags",
     "tagsHint": "Renombrá, fusioná o eliminá tus tags. Un gasto con varios tags cuenta en cada uno.",
     "noTags": "Todavía no usaste tags. Agregalos al crear un gasto.",
