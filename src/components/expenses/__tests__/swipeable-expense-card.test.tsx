@@ -8,6 +8,7 @@ import {
 } from "@/test-utils/react-testing";
 import { SwipeableExpenseCard } from "../swipeable-expense-card";
 import { createMockExpense } from "@/test-utils/factories";
+import { mockMobileViewport } from "@/test-utils/viewport";
 
 const mockDeleteExpense = vi.fn();
 vi.mock("@/lib/actions/expenses", () => ({
@@ -46,6 +47,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   Element.prototype.setPointerCapture = vi.fn();
   Element.prototype.releasePointerCapture = vi.fn();
+  // The delete confirmation tests exercise the phone bottom sheet.
+  mockMobileViewport();
   const originalGetComputedStyle = window.getComputedStyle;
   vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) => {
     const style = originalGetComputedStyle(el, pseudo);
