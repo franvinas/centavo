@@ -8,8 +8,7 @@ This document describes the production deployment as it works today.
 - Database: Neon PostgreSQL.
 - Email provider: Resend, used by NextAuth email OTP.
 - Auth: NextAuth v5 with JWT sessions, Google OAuth, and email OTP.
-- Exchange rates: Open Exchange Rates API.
-- Telegram assistant: Telegram Bot API plus OpenAI.
+- Exchange rates: ArgentinaDatos (ARS dólar blue) and Frankfurter (EUR), both public APIs with no API key.
 - Production branch: `main`.
 
 ## App Deployment
@@ -29,22 +28,17 @@ managed in the Vercel dashboard.
 
 Set these in Vercel for production. Use `.env.example` as the local template.
 
-| Variable                  | Purpose                                       |
-| ------------------------- | --------------------------------------------- |
-| `DATABASE_URL`            | PostgreSQL connection string used by Prisma   |
-| `DIRECT_DATABASE_URL`     | Neon direct (non-pooled) URL for migrations   |
-| `AUTH_SECRET`             | NextAuth v5 secret                            |
-| `NEXTAUTH_SECRET`         | Backward-compatible auth secret               |
-| `NEXTAUTH_URL`            | Canonical app URL                             |
-| `GOOGLE_CLIENT_ID`        | Google OAuth client ID                        |
-| `GOOGLE_CLIENT_SECRET`    | Google OAuth client secret                    |
-| `RESEND_API_KEY`          | Resend API key                                |
-| `EMAIL_FROM`              | Sender address for email OTP                  |
-| `OPENAI_API_KEY`          | OpenAI API key for Telegram assistant         |
-| `TELEGRAM_BOT_TOKEN`      | Telegram bot token                            |
-| `TELEGRAM_WEBHOOK_SECRET` | Secret used to validate Telegram webhooks     |
-| `TELEGRAM_WEBHOOK_URL`    | Public `/api/telegram/webhook` URL            |
-| `TELEGRAM_BOT_USERNAME`   | Telegram bot username, defaults to `CentaBot` |
+| Variable               | Purpose                                     |
+| ---------------------- | ------------------------------------------- |
+| `DATABASE_URL`         | PostgreSQL connection string used by Prisma |
+| `DIRECT_DATABASE_URL`  | Neon direct (non-pooled) URL for migrations |
+| `AUTH_SECRET`          | NextAuth v5 secret                          |
+| `NEXTAUTH_SECRET`      | Backward-compatible auth secret             |
+| `NEXTAUTH_URL`         | Canonical app URL                           |
+| `GOOGLE_CLIENT_ID`     | Google OAuth client ID                      |
+| `GOOGLE_CLIENT_SECRET` | Google OAuth client secret                  |
+| `RESEND_API_KEY`       | Resend API key                              |
+| `EMAIL_FROM`           | Sender address for email OTP                |
 
 Secrets must not be committed. If a real secret is accidentally written to a
 tracked or shared file, rotate it in the provider dashboard.
@@ -76,7 +70,7 @@ load `.env.sandbox` explicitly. The sandbox uses `prisma db push` because it is
 a disposable local database; production releases must use migrations.
 
 Use email sign-in in the app and read the OTP from Mailpit. Google OAuth,
-Telegram, OpenAI, Resend, and live exchange rates still require real provider
+Resend, and live exchange rates still require real provider
 credentials if you want to test those integrations locally.
 
 ## Database Migrations
@@ -138,7 +132,6 @@ pnpm build
 - Create, update, and delete a category.
 - Verify dashboard totals render.
 - Verify currency conversion for a non-base currency expense.
-- Verify Telegram link/connect flow if Telegram changes shipped.
 - Verify the CLI can authenticate against production if CLI/API changes shipped.
 
 ## Rollback

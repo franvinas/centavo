@@ -17,7 +17,6 @@ export interface UserRecord {
   baseCurrency: string;
   locale: string;
   timezone?: string | null;
-  telegramChatId?: string | null;
 }
 
 export function getStringOption(
