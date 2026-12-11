@@ -22,7 +22,7 @@ improve reliability, deployability, local development, or product quality.
 - Review README periodically so test counts and operational docs stay current.
 - Evaluate migrating production email OTP from Resend API to SMTP if we want a
   single email transport path across local and production.
-- Consider local fallbacks/mocks for exchange rates and Telegram/OpenAI flows.
+- Consider local fallbacks/mocks for exchange rates.
 
 ## Low Priority
 

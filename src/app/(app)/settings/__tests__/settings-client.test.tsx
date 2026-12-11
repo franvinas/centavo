@@ -20,7 +20,6 @@ const user = {
   email: "test@example.com",
   baseCurrency: "USD",
   locale: "en",
-  telegramChatId: null,
 };
 
 describe("SettingsClient categories section", () => {

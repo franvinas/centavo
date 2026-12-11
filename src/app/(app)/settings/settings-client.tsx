@@ -5,8 +5,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   LogOut,
-  Send,
-  Check,
   Coins,
   Hash,
   Languages,
@@ -37,7 +35,6 @@ interface SettingsClientProps {
     email: string;
     baseCurrency: string;
     locale: string;
-    telegramChatId: string | null;
   };
   tags?: TagSummary[];
   categoryCount?: number;
@@ -53,11 +50,11 @@ export function SettingsClient({
   const [name, setName] = useState(user.name);
   const [baseCurrency, setBaseCurrency] = useState(user.baseCurrency);
   const [saved, setSaved] = useState(false);
-  const [linkError, setLinkError] = useState("");
+  const [errorMessage, setErrorMessage] = useState("");
   const t = useTranslations("settings");
 
   function handleSave() {
-    setLinkError("");
+    setErrorMessage("");
     startTransition(async () => {
       try {
         await updateUser({ name, baseCurrency });
@@ -65,7 +62,7 @@ export function SettingsClient({
         router.refresh();
         setTimeout(() => setSaved(false), 2000);
       } catch {
-        setLinkError(t("saveError"));
+        setErrorMessage(t("saveError"));
       }
     });
   }
@@ -76,46 +73,7 @@ export function SettingsClient({
         await updateLocale(locale);
         router.refresh();
       } catch {
-        setLinkError(t("saveError"));
-      }
-    });
-  }
-
-  function handleTelegramLink() {
-    setLinkError("");
-    startTransition(async () => {
-      try {
-        const res = await fetch("/api/telegram/link", {
-          method: "POST",
-        });
-
-        if (res.ok) {
-          const data = (await res.json()) as { url?: string };
-          if (data.url) {
-            window.open(data.url, "_blank", "noopener,noreferrer");
-          }
-
-          setTimeout(() => {
-            router.refresh();
-          }, 2000);
-        } else {
-          setLinkError(t("connectionError"));
-        }
-      } catch {
-        setLinkError(t("connectionError"));
-      }
-    });
-  }
-
-  function handleTelegramUnlink() {
-    startTransition(async () => {
-      try {
-        const res = await fetch("/api/telegram/link", { method: "DELETE" });
-        if (res.ok) {
-          router.refresh();
-        } else setLinkError(t("connectionError"));
-      } catch {
-        setLinkError(t("connectionError"));
+        setErrorMessage(t("saveError"));
       }
     });
   }
@@ -240,47 +198,11 @@ export function SettingsClient({
         <TagManager tags={tags} />
       </section>
 
-      {/* Telegram */}
-      <section className={card}>
-        <SectionTitle icon={Send}>{t("telegram")}</SectionTitle>
-        <p className="text-text-secondary mb-4 text-sm">{t("telegramHint")}</p>
-        {user.telegramChatId ? (
-          <div className="flex items-center justify-between gap-3">
-            <span className="bg-accent-soft text-accent-primary inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium">
-              <Check className="h-4 w-4" />
-              {t("telegramLinked")}
-            </span>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={handleTelegramUnlink}
-              disabled={isPending}
-              className="border-border-subtle h-9 rounded-xl"
-            >
-              {t("unlinkButton")}
-            </Button>
-          </div>
-        ) : (
-          <div className="space-y-3">
-            <Button
-              onClick={handleTelegramLink}
-              disabled={isPending}
-              className="bg-accent-primary hover:bg-accent-hover h-11 w-full rounded-xl font-semibold text-white sm:w-auto md:h-10"
-            >
-              <Send className="h-4 w-4" />
-              {t("linkButton")}
-            </Button>
-            <p className="text-text-tertiary text-xs">
-              {t("telegramConnectHelp")}
-            </p>
-            {linkError && (
-              <p role="alert" className="text-status-negative text-sm">
-                {linkError}
-              </p>
-            )}
-          </div>
-        )}
-      </section>
+      {errorMessage && (
+        <p role="alert" className="text-status-negative text-sm">
+          {errorMessage}
+        </p>
+      )}
 
       {/* Sign out */}
       <div className="pt-2">

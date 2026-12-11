@@ -15,6 +15,5 @@ export function printUserSettings(user: Record<string, unknown>) {
     ["baseCurrency", String(user.baseCurrency ?? "")],
     ["locale", String(user.locale ?? "")],
     ["timezone", String(user.timezone ?? "")],
-    ["telegramLinked", user.telegramChatId ? "yes" : "no"],
   ]);
 }

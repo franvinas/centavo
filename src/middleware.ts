@@ -5,13 +5,7 @@ import { locales, defaultLocale, type Locale } from "@/i18n/config";
 
 const { auth } = NextAuth(authConfig);
 
-const publicPaths = [
-  "/auth/signin",
-  "/api/auth",
-  "/api/telegram/webhook",
-  "/api/cli/auth",
-  "/cli/auth",
-];
+const publicPaths = ["/auth/signin", "/api/auth", "/api/cli/auth", "/cli/auth"];
 
 function detectLocale(req: Parameters<Parameters<typeof auth>[0]>[0]): Locale {
   const cookie = req.cookies.get("NEXT_LOCALE")?.value;
