@@ -11,7 +11,6 @@ Add a first-party CLI for Centavo users so they can manage their data from the t
 - View dashboard summary
 - View analytics
 - View and update settings
-- Link and unlink Telegram
 
 The CLI must be safe for interactive use, scriptable for automation, and efficient for bulk operations.
 
@@ -195,9 +194,6 @@ centavo analytics currencies
 
 centavo settings show
 centavo settings set
-
-centavo telegram link
-centavo telegram unlink
 ```
 
 ## Command behavior
@@ -506,7 +502,6 @@ Shows:
 - base currency
 - locale
 - timezone
-- Telegram connection status
 
 #### `settings set`
 
@@ -516,18 +511,6 @@ Supported updates:
 - `--base-currency <code>`
 - `--locale <en|es>`
 - `--timezone <iana-tz>`
-
-### `telegram`
-
-#### `telegram link`
-
-- returns the same link token flow as the web settings page
-- prints the `t.me` URL and optionally opens it with `--open`
-
-#### `telegram unlink`
-
-- unlinks the chat
-- clears Telegram conversation history, matching current web behavior
 
 ## Batch semantics
 
@@ -666,7 +649,7 @@ Add snapshot-style tests for `--help` output at:
 
 ## API changes required
 
-The current app already has API coverage for expenses, categories, user, and Telegram linking, but the CLI needs additional endpoints and auth support.
+The current app already has API coverage for expenses, categories, and user, but the CLI needs additional endpoints and auth support.
 
 ### 1. Add bearer-token auth support
 
@@ -806,7 +789,6 @@ Additional validations needed:
 - `dashboard`
 - `analytics summary|categories|trend|currencies`
 - `settings show|set`
-- `telegram link|unlink`
 
 ### Phase 6
 

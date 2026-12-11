@@ -57,19 +57,14 @@ Multi-user expense tracker with multi-currency support. Track spending across cu
 
    Required variables for a non-sandbox setup:
 
-   | Variable                  | Description                            |
-   | ------------------------- | -------------------------------------- |
-   | `DATABASE_URL`            | PostgreSQL connection string           |
-   | `NEXTAUTH_URL`            | App URL (e.g. `http://localhost:3000`) |
-   | `NEXTAUTH_SECRET`         | Random secret for JWT signing          |
-   | `GOOGLE_CLIENT_ID`        | Google OAuth client ID                 |
-   | `GOOGLE_CLIENT_SECRET`    | Google OAuth client secret             |
-   | `RESEND_API_KEY`          | Resend API key for email OTP           |
-   | `OPENAI_API_KEY`          | OpenAI API key (Telegram assistant)    |
-   | `TELEGRAM_BOT_TOKEN`      | Telegram bot token                     |
-   | `TELEGRAM_WEBHOOK_SECRET` | Secret used to validate webhook calls  |
-   | `TELEGRAM_WEBHOOK_URL`    | Public `/api/telegram/webhook` URL     |
-   | `TELEGRAM_BOT_USERNAME`   | Bot username (default `CentaBot`)      |
+   | Variable               | Description                            |
+   | ---------------------- | -------------------------------------- |
+   | `DATABASE_URL`         | PostgreSQL connection string           |
+   | `NEXTAUTH_URL`         | App URL (e.g. `http://localhost:3000`) |
+   | `NEXTAUTH_SECRET`      | Random secret for JWT signing          |
+   | `GOOGLE_CLIENT_ID`     | Google OAuth client ID                 |
+   | `GOOGLE_CLIENT_SECRET` | Google OAuth client secret             |
+   | `RESEND_API_KEY`       | Resend API key for email OTP           |
 
    Do not point local development commands at production databases.
 
@@ -195,7 +190,7 @@ Each expense keeps its original `amount` and `currency`, plus a fixed USD valuat
 
 The stored snapshots include rate, effective date, and source. Changing the account's `baseCurrency` changes presentation only; it never rewrites expenses or refreshes their rates. Expenses already in the display currency are summed directly from their originals, so ARS amounts never round-trip through USD. Changing the expense date or original currency selects a new historical snapshot; changing its amount retains its existing quote.
 
-Missing quotes leave the conversion pending. Original amounts remain available, converted totals include only valued expenses, and the UI/API/CLI/Telegram report `pendingConversionCount` for incomplete totals. The historical rate endpoint accepts `GET /api/exchange-rate?from=ARS&to=USD&date=YYYY-MM-DD`.
+Missing quotes leave the conversion pending. Original amounts remain available, converted totals include only valued expenses, and the UI/API/CLI report `pendingConversionCount` for incomplete totals. The historical rate endpoint accepts `GET /api/exchange-rate?from=ARS&to=USD&date=YYYY-MM-DD`.
 
 Legacy `base_amount` and `exchange_rate` values remain in the database for audit, with their former display currency saved in `legacy_conversion`. New expenses use `usd_amount`, `usd_exchange_rate`, and `conversion_rates`; API `baseAmount` is computed for the current display preference.
 
@@ -223,7 +218,7 @@ The backfill is resumable, retains successful snapshots, detects concurrent edit
 
 ## Testing
 
-Tests cover server actions, API routes, data queries, validations, utilities, CLI commands, Telegram helpers, and components. Tests use Prisma deep mocks (vitest-mock-extended), auth mocks, and factory functions for test data.
+Tests cover server actions, API routes, data queries, validations, utilities, CLI commands, and components. Tests use Prisma deep mocks (vitest-mock-extended), auth mocks, and factory functions for test data.
 
 ```bash
 pnpm test             # Run all tests

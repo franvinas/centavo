@@ -9,7 +9,6 @@ import { categoryCommand } from "./commands/categories";
 import { dashboardCommand } from "./commands/dashboard";
 import { analyticsCommand } from "./commands/analytics";
 import { settingsCommand } from "./commands/settings";
-import { telegramCommand } from "./commands/telegram";
 
 function extractGlobalOptions(argv: string[]) {
   const args = [...argv];
@@ -65,7 +64,6 @@ const rootCommand: CommandSpec = {
     dashboardCommand,
     analyticsCommand,
     settingsCommand,
-    telegramCommand,
   ],
 };
 
