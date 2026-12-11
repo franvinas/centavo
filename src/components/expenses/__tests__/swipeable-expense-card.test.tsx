@@ -80,7 +80,7 @@ async function swipeAndConfirmDelete() {
 
   const user = userEvent.setup();
   await user.click(
-    utils.container.querySelector('button[aria-label="Delete expense"]')!,
+    utils.container.querySelector('button[aria-label="Delete Expense"]')!,
   );
   const confirmButton = Array.from(
     utils.baseElement.querySelectorAll('[data-slot="drawer-content"] button'),
