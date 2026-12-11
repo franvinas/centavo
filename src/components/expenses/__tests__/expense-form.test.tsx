@@ -8,11 +8,14 @@ import {
 import { ExpenseForm } from "../expense-form";
 import { updateExpense } from "@/lib/actions/expenses";
 import type { Category } from "@/types";
+import { mockMobileViewport } from "@/test-utils/viewport";
 
 // Mock browser APIs that vaul drawer library needs but jsdom doesn't support
 beforeEach(() => {
   Element.prototype.setPointerCapture = vi.fn();
   Element.prototype.releasePointerCapture = vi.fn();
+  // The delete confirmation tests exercise the phone bottom sheet.
+  mockMobileViewport();
   // Mock window.getComputedStyle to return valid transform value
   const originalGetComputedStyle = window.getComputedStyle;
   vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) => {
