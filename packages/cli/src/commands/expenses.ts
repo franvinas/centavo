@@ -1015,8 +1015,7 @@ const importCommand: CommandSpec = {
     );
     const errors =
       (response.errors as
-        | Array<{ index: number; message: string }>
-        | undefined) ?? [];
+        Array<{ index: number; message: string }> | undefined) ?? [];
     if (errors.length > 0) {
       process.stdout.write(`Errors: ${errors.length}\n`);
       for (const error of errors) {
