@@ -68,9 +68,6 @@ model User {
   expenses         Expense[]
   categories       Category[]
   tags             Tag[]
-  telegramChatId   String?            @unique @map("telegram_chat_id")
-  telegramMessages TelegramMessage[]
-  telegramLinkTokens TelegramLinkToken[]
   cliAuthRequests  CliAuthRequest[]
   cliTokens        CliToken[]
 
@@ -149,33 +146,6 @@ model ExpenseTag {
   @@map("expense_tags")
 }
 
-model TelegramMessage {
-  id         String   @id @default(cuid())
-  userId     String   @map("user_id")
-  role       String
-  content    String?
-  toolCalls  Json?    @map("tool_calls")
-  toolCallId String?  @map("tool_call_id")
-  createdAt  DateTime @default(now()) @map("created_at")
-
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@index([userId, createdAt])
-  @@map("telegram_messages")
-}
-
-model TelegramLinkToken {
-  id        String   @id @default(cuid())
-  token     String   @unique
-  userId    String   @unique @map("user_id")
-  expiresAt DateTime @map("expires_at")
-  createdAt DateTime @default(now()) @map("created_at")
-
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@map("telegram_link_tokens")
-}
-
 model CliAuthRequest {
   id         String   @id @default(cuid())
   code       String   @unique
@@ -209,24 +179,6 @@ model CliToken {
   @@index([userId, createdAt])
   @@index([userId, revokedAt])
   @@map("cli_tokens")
-}
-
-model TelegramUpdate {
-  id BigInt @id
-  status String @default("pending")
-  leaseUntil DateTime? @map("lease_until")
-  responses Json @default("[]")
-  completedAt DateTime? @map("completed_at")
-  createdAt DateTime @default(now()) @map("created_at")
-  tools TelegramToolReceipt[]
-  @@map("telegram_updates")
-}
-model TelegramToolReceipt {
-  key String @id
-  updateId BigInt @map("update_id")
-  result String
-  update TelegramUpdate @relation(fields: [updateId], references: [id], onDelete: Cascade)
-  @@map("telegram_tool_receipts")
 }
 
 model RateLimit {

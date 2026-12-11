@@ -38,9 +38,6 @@ describe("GET /api/user", () => {
     expect(res.status).toBe(200);
     expect(body.user).toBeDefined();
     expect(body.user.email).toBe("test@example.com");
-    expect(prismaMock.user.findUnique).toHaveBeenCalledWith(
-      expect.objectContaining({ omit: { telegramChatId: true } }),
-    );
   });
 
   it("accepts CLI bearer tokens", async () => {
