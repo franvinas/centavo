@@ -1,11 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthUser, unauthorized } from "@/lib/api-utils";
 import { getAnalyticsSummary } from "@/lib/data/analytics";
-import {
-  getAnalyticsPreferences,
-  getUserBaseCurrency,
-  parseAnalyticsQuery,
-} from "../_lib";
+import { getAnalyticsPreferences, parseAnalyticsQuery } from "../_lib";
 
 export async function GET(request: NextRequest) {
   const user = await getAuthUser(request);
@@ -20,14 +16,13 @@ export async function GET(request: NextRequest) {
   );
   if ("error" in parsed) return parsed.error;
 
-  const [summary, baseCurrency] = await Promise.all([
-    getAnalyticsSummary({
-      userId: user.id,
-      from: parsed.from,
-      to: parsed.to,
-    }),
-    getUserBaseCurrency(user.id),
-  ]);
+  const { baseCurrency } = preferences;
+  const summary = await getAnalyticsSummary({
+    userId: user.id,
+    from: parsed.from,
+    to: parsed.to,
+    baseCurrency,
+  });
 
   return NextResponse.json({
     summary,

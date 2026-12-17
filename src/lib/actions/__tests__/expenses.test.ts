@@ -139,15 +139,12 @@ describe("deleteExpense", () => {
 
   it("deletes expense", async () => {
     mockAuth();
-    prismaMock.expense.findFirst.mockResolvedValue(
-      createPrismaExpense() as never,
-    );
-    prismaMock.expense.delete.mockResolvedValue({} as never);
+    prismaMock.expense.deleteMany.mockResolvedValue({ count: 1 } as never);
 
     await deleteExpense("exp-1");
 
-    expect(prismaMock.expense.delete).toHaveBeenCalledWith({
-      where: { id: "exp-1" },
+    expect(prismaMock.expense.deleteMany).toHaveBeenCalledWith({
+      where: { id: "exp-1", userId: "user-1" },
     });
     expect(revalidatePath).toHaveBeenCalledWith("/dashboard");
     expect(revalidatePath).toHaveBeenCalledWith("/expenses");
@@ -155,7 +152,7 @@ describe("deleteExpense", () => {
 
   it("throws when expense not found", async () => {
     mockAuth();
-    prismaMock.expense.findFirst.mockResolvedValue(null as never);
+    prismaMock.expense.deleteMany.mockResolvedValue({ count: 0 } as never);
 
     await expect(deleteExpense("nonexistent")).rejects.toThrow(
       "Expense not found",

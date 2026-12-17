@@ -17,24 +17,20 @@ export default async function ExpensesPage({
   if (!user) redirect("/auth/signin");
 
   const params = await searchParams;
-  const {
-    expenses,
-    total,
-    totalAmount,
-    pendingConversionCount,
-    page,
-    totalPages,
-  } = await getExpenses({
-    userId: user.id,
-    search: params.search,
-    categoryId: params.categoryId,
-    tags: parseTagFilter(params.tags),
-    from: params.from,
-    to: params.to,
-    page: positiveInteger(params.page, 1, 1_000_000),
-  });
-
-  const [categories, tagNames] = await Promise.all([
+  const [
+    { expenses, total, totalAmount, pendingConversionCount, page, totalPages },
+    categories,
+    tagNames,
+  ] = await Promise.all([
+    getExpenses({
+      userId: user.id,
+      search: params.search,
+      categoryId: params.categoryId,
+      tags: parseTagFilter(params.tags),
+      from: params.from,
+      to: params.to,
+      page: positiveInteger(params.page, 1, 1_000_000),
+    }),
     getCategories(user.id),
     getTagNames(user.id),
   ]);

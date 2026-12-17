@@ -2,14 +2,13 @@
 
 import { useState, useTransition } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { Check, Hash, Pencil, Trash2, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { Input } from "@/components/ui/input";
 import { DeleteConfirmDrawer } from "@/components/ui/delete-confirm-drawer";
 import { deleteTag, renameTag } from "@/lib/actions/tags";
 import { formatCurrency } from "@/lib/format";
-import { MAX_TAG_LENGTH, normalizeTagName } from "@/lib/validations/tag";
+import { MAX_TAG_LENGTH, normalizeTagName } from "@/lib/tag-names";
 
 export interface TagSummary {
   id: string;
@@ -22,7 +21,6 @@ export interface TagSummary {
 
 export function TagManager({ tags }: { tags: TagSummary[] }) {
   const t = useTranslations("settings");
-  const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
@@ -46,9 +44,9 @@ export function TagManager({ tags }: { tags: TagSummary[] }) {
     setError("");
     startTransition(async () => {
       try {
+        // renameTag revalidates /settings, which re-renders this list.
         await renameTag(id, normalizedDraft);
         setEditingId(null);
-        router.refresh();
       } catch {
         setError(t("tagError"));
       }
@@ -63,7 +61,6 @@ export function TagManager({ tags }: { tags: TagSummary[] }) {
       try {
         await deleteTag(id);
         setDeleting(null);
-        router.refresh();
       } catch {
         setDeleting(null);
         setError(t("tagError"));

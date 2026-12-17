@@ -15,6 +15,10 @@ vi.mock("next/navigation", () => ({
   redirect: redirectMock,
 }));
 
+vi.mock("@/lib/auth", () => ({
+  auth: vi.fn(async () => ({ user: { id: "user-1" } })),
+}));
+
 vi.mock("@/lib/data/user", () => ({
   getCurrentUser: getCurrentUserMock,
 }));
@@ -65,6 +69,7 @@ describe("AppLayout", () => {
     await expect(
       AppLayout({ children: <div>Child</div> }),
     ).rejects.toThrowError("redirect:/onboarding");
+    expect(hasAnyCategoriesMock).toHaveBeenCalledWith("user-1");
   });
 
   it("renders the app when onboarding is complete", async () => {

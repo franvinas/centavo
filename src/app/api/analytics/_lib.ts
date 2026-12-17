@@ -47,19 +47,15 @@ export function parseAnalyticsQuery(
   };
 }
 
-export async function getUserBaseCurrency(userId: string) {
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { baseCurrency: true },
-  });
-
-  return user?.baseCurrency ?? "USD";
-}
-
+/** Everything an analytics route needs from the user, in one query. */
 export async function getAnalyticsPreferences(userId: string) {
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { timezone: true, locale: true },
+    select: { timezone: true, locale: true, baseCurrency: true },
   });
-  return { timezone: user?.timezone ?? "UTC", locale: user?.locale ?? "en" };
+  return {
+    timezone: user?.timezone ?? "UTC",
+    locale: user?.locale ?? "en",
+    baseCurrency: user?.baseCurrency ?? "USD",
+  };
 }

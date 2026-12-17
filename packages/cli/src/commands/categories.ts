@@ -1,10 +1,10 @@
 import { createApiClient } from "../lib/api";
+import { createCategoryResolver } from "../lib/helpers";
 import {
   getBooleanOption,
   getStringOption,
   maybeConfirm,
   printCategoryTable,
-  resolveCategoryId,
 } from "./category-shared";
 import { printJson } from "../lib/output";
 import type { CommandSpec } from "../lib/types";
@@ -234,8 +234,12 @@ const reassignCommand: CommandSpec = {
       throw new Error("Both --from and --to are required.");
     }
 
-    const fromCategoryId = await resolveCategoryId(fromValue, context.baseUrl);
-    const toCategoryId = await resolveCategoryId(toValue, context.baseUrl);
+    // Both resolve against one category list fetch.
+    const resolveCategory = createCategoryResolver(context.baseUrl);
+    const [fromCategoryId, toCategoryId] = await Promise.all([
+      resolveCategory(fromValue),
+      resolveCategory(toValue),
+    ]);
 
     const confirmed = await maybeConfirm(
       `Reassign expenses from ${fromValue} to ${toValue}?`,

@@ -1,6 +1,7 @@
 generator client {
   provider = "prisma-client"
   output   = "../src/generated/prisma"
+  previewFeatures = ["relationJoins"]
 }
 
 datasource db {
@@ -117,6 +118,7 @@ model Expense {
 
   @@index([userId, date])
   @@index([userId, categoryId])
+  @@index([categoryId])
   @@map("expenses")
 }
 

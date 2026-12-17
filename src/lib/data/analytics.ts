@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { prisma } from "@/lib/db";
 import { getDisplayAmount, sumDisplayAmounts } from "@/lib/expense-valuation";
 import type {
@@ -15,23 +16,73 @@ interface AnalyticsParams {
   baseCurrency?: string;
 }
 
+const valuationSelect = {
+  amount: true,
+  currency: true,
+  usdAmount: true,
+  usdExchangeRate: true,
+  conversionRates: true,
+} as const;
+
+/**
+ * Every expense in the period with just the columns the aggregations read.
+ * Rows already in the display currency need no rate snapshot, so they are
+ * loaded without it. Memoized per request: the analytics page's summary,
+ * category and currency breakdowns share one load of the same period.
+ */
+const loadPeriodExpenses = cache(async function loadPeriodExpenses(
+  userId: string,
+  fromIso: string,
+  toIso: string,
+  currency: string,
+) {
+  const where = {
+    userId,
+    date: { gte: new Date(fromIso), lte: new Date(toIso) },
+  };
+  const select = {
+    amount: true,
+    currency: true,
+    date: true,
+    categoryId: true,
+    category: { select: { name: true, color: true, icon: true } },
+  } as const;
+  const [inDisplayCurrency, converted] = await Promise.all([
+    prisma.expense.findMany({ where: { ...where, currency }, select }),
+    prisma.expense.findMany({
+      where: { ...where, currency: { not: currency } },
+      select: { ...select, ...valuationSelect },
+    }),
+  ]);
+  return [
+    ...inDisplayCurrency.filter((expense) => expense.currency === currency),
+    ...converted.filter((expense) => expense.currency !== currency),
+  ];
+});
+
+async function resolveBaseCurrency(userId: string, baseCurrency?: string) {
+  if (baseCurrency) return baseCurrency;
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { baseCurrency: true },
+  });
+  return user?.baseCurrency ?? "USD";
+}
+
 async function getValuedExpenses({
   userId,
   from,
   to,
   baseCurrency,
 }: AnalyticsParams) {
-  const user = baseCurrency
-    ? null
-    : await prisma.user.findUnique({
-        where: { id: userId },
-        select: { baseCurrency: true },
-      });
-  const expenses = await prisma.expense.findMany({
-    where: { userId, date: { gte: from, lte: to } },
-    include: { category: true },
-  });
-  return { expenses, currency: baseCurrency ?? user?.baseCurrency ?? "USD" };
+  const currency = await resolveBaseCurrency(userId, baseCurrency);
+  const expenses = await loadPeriodExpenses(
+    userId,
+    from.toISOString(),
+    to.toISOString(),
+    currency,
+  );
+  return { expenses, currency };
 }
 
 export async function getAnalyticsSummary(
@@ -149,21 +200,16 @@ export async function getSpendingByTag({
   to,
   baseCurrency,
 }: AnalyticsParams): Promise<TagSpending[]> {
-  const [user, expenses] = await Promise.all([
-    baseCurrency
-      ? null
-      : prisma.user.findUnique({
-          where: { id: userId },
-          select: { baseCurrency: true },
-        }),
+  const [currency, expenses] = await Promise.all([
+    resolveBaseCurrency(userId, baseCurrency),
     prisma.expense.findMany({
       where: { userId, date: { gte: from, lte: to }, tags: { some: {} } },
-      include: {
-        tags: { include: { tag: { select: { id: true, name: true } } } },
+      select: {
+        ...valuationSelect,
+        tags: { select: { tag: { select: { id: true, name: true } } } },
       },
     }),
   ]);
-  const currency = baseCurrency ?? user?.baseCurrency ?? "USD";
   const groups = new Map<string, TagSpending>();
   for (const expense of expenses) {
     const value = getDisplayAmount(expense, currency);

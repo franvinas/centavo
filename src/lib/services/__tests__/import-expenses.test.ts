@@ -21,6 +21,7 @@ beforeEach(() => {
     baseCurrency: "USD",
   } as never);
   prismaMock.category.findFirst.mockResolvedValue({ id: "cat-1" } as never);
+  prismaMock.category.findMany.mockResolvedValue([{ id: "cat-1" }] as never);
   prismaMock.expense.create.mockResolvedValue(createPrismaExpense() as never);
 });
 describe("per-row import validation", () => {
@@ -61,19 +62,23 @@ describe("per-row import validation", () => {
     expect(prismaMock.expense.create).not.toHaveBeenCalled();
   });
   it("continues after foreign-category errors without exposing another user's category", async () => {
-    prismaMock.category.findFirst
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({ id: "cat-1" } as never);
     const result = await importExpensesForUser("user-1", {
       continueOnError: true,
-      items: [valid, { ...valid, description: "Dinner" }],
+      items: [
+        { ...valid, categoryId: "other-users-cat" },
+        { ...valid, description: "Dinner" },
+      ],
     });
     expect(result.created).toBe(1);
     expect(result.errors).toEqual([
       { index: 0, message: "Category not found" },
     ]);
-    expect(prismaMock.category.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: "cat-1", userId: "user-1" } }),
+    // Every referenced category is checked in one query scoped to the user.
+    expect(prismaMock.category.findMany).toHaveBeenCalledTimes(1);
+    expect(prismaMock.category.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { userId: "user-1", id: { in: ["other-users-cat", "cat-1"] } },
+      }),
     );
   });
   it("does not create anything when every row is invalid", async () => {

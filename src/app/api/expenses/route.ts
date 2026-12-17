@@ -23,17 +23,23 @@ export async function GET(request: NextRequest) {
   const page = positiveInteger(searchParams.get("page"), 1, 1_000_000);
   const limit = positiveInteger(searchParams.get("limit"), 50, 100);
 
-  const { expenses, total, totalPages, totalAmount, pendingConversionCount } =
-    await getExpenses({
-      userId: user.id,
-      from: from ?? undefined,
-      to: to ?? undefined,
-      categoryId: categoryId ?? undefined,
-      tags,
-      search: search ?? undefined,
-      page,
-      limit,
-    });
+  const {
+    expenses,
+    total,
+    totalPages,
+    totalAmount,
+    pendingConversionCount,
+    baseCurrency,
+  } = await getExpenses({
+    userId: user.id,
+    from: from ?? undefined,
+    to: to ?? undefined,
+    categoryId: categoryId ?? undefined,
+    tags,
+    search: search ?? undefined,
+    page,
+    limit,
+  });
 
   return NextResponse.json({
     expenses,
@@ -42,6 +48,8 @@ export async function GET(request: NextRequest) {
     totalPages,
     totalAmount,
     pendingConversionCount,
+    // Currency of totalAmount and each baseAmount.
+    baseCurrency,
   });
 }
 

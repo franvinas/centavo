@@ -21,17 +21,18 @@ export async function GET(_request: NextRequest, { params }: RouteParams) {
   if (!user) return unauthorized();
 
   const { id } = await params;
-  const expense = await prisma.expense.findFirst({
-    where: { id, userId: user.id },
-    include: { category: true, tags: expenseTagsInclude },
-  });
+  const [expense, dbUser] = await Promise.all([
+    prisma.expense.findFirst({
+      where: { id, userId: user.id },
+      include: { category: true, tags: expenseTagsInclude },
+    }),
+    prisma.user.findUnique({
+      where: { id: user.id },
+      select: { baseCurrency: true },
+    }),
+  ]);
 
   if (!expense) return notFound("Expense not found");
-
-  const dbUser = await prisma.user.findUnique({
-    where: { id: user.id },
-    select: { baseCurrency: true },
-  });
   return NextResponse.json({
     expense: presentExpense(
       flattenExpenseTags(expense),

@@ -12,7 +12,7 @@ import {
   MAX_TAG_LENGTH,
   MAX_TAGS_PER_EXPENSE,
   normalizeTagName,
-} from "@/lib/validations/tag";
+} from "@/lib/tag-names";
 
 interface TagInputProps {
   value: string[];

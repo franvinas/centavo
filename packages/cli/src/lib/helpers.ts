@@ -1,5 +1,5 @@
 import fs from "node:fs/promises";
-import { createApiClient } from "./api";
+import { ApiError, createApiClient } from "./api";
 import { confirm, prompt } from "./io";
 
 interface CategoryRecord {
@@ -103,8 +103,67 @@ export async function listCategories(baseUrl?: string) {
   return response.categories;
 }
 
-export async function resolveCategoryId(value: string, baseUrl?: string) {
-  const categories = await listCategories(baseUrl);
+/**
+ * Whether a value could be a record ID. Centavo IDs are Prisma cuids (25
+ * lowercase alphanumerics); names rarely look like that. A value that fails
+ * this check can never match an ID, so lookups that only map IDs to names
+ * can be skipped for it.
+ */
+export function looksLikeId(value: string) {
+  return /^[a-z0-9]{20,32}$/.test(value.trim());
+}
+
+/**
+ * Starts resolving a category ID or exact name and returns a runner for the
+ * request that needs it. An ID-shaped value is used directly (the server
+ * checks ownership), saving the category list round-trip; if the server
+ * answers "Category not found" the value is resolved as a name and the
+ * request retried, so names that happen to look like IDs still work.
+ */
+export function categoryRequest(value: string, baseUrl?: string) {
+  const speculative = looksLikeId(value);
+  const resolved = speculative
+    ? Promise.resolve(value)
+    : resolveCategoryId(value, baseUrl);
+  // Observed when the runner is called; avoid an unhandled rejection before.
+  resolved.catch(() => {});
+
+  return async function run<T>(
+    request: (categoryId: string) => Promise<T>,
+  ): Promise<T> {
+    const categoryId = await resolved;
+    if (!speculative) return request(categoryId);
+    try {
+      return await request(categoryId);
+    } catch (error) {
+      if (
+        !(error instanceof ApiError) ||
+        error.message !== "Category not found"
+      ) {
+        throw error;
+      }
+      const byName = await resolveCategoryId(value, baseUrl);
+      if (byName === categoryId) throw error;
+      return request(byName);
+    }
+  };
+}
+
+/** Resolves category IDs or names against one shared category list fetch. */
+export function createCategoryResolver(baseUrl?: string) {
+  let categories: Promise<CategoryRecord[]> | undefined;
+  return function resolve(value: string) {
+    categories ??= listCategories(baseUrl);
+    return resolveCategoryId(value, baseUrl, categories);
+  };
+}
+
+export async function resolveCategoryId(
+  value: string,
+  baseUrl?: string,
+  categoryList?: Promise<CategoryRecord[]>,
+) {
+  const categories = await (categoryList ?? listCategories(baseUrl));
 
   const exactId = categories.find((category) => category.id === value);
   if (exactId) return exactId.id;
@@ -157,7 +216,7 @@ export async function listTags(baseUrl?: string) {
  * Turns tag IDs or names into tag names, which is what the API takes. Values
  * matching an existing tag ID become that tag's name; anything else is
  * treated as a name (new names are created on write). The tag list is
- * fetched at most once per resolver, and only if there is something to map.
+ * fetched at most once per resolver, and only if some value could be an ID.
  */
 export function createTagResolver(baseUrl?: string) {
   let byId: Promise<Map<string, string>> | undefined;
@@ -166,10 +225,12 @@ export function createTagResolver(baseUrl?: string) {
     const items = splitTagValues(values);
     if (items.length === 0) return [];
 
-    byId ??= listTags(baseUrl).then(
-      (tags) => new Map(tags.map((tag) => [tag.id, tag.name])),
-    );
-    const map = await byId;
+    if (items.some(looksLikeId)) {
+      byId ??= listTags(baseUrl).then(
+        (tags) => new Map(tags.map((tag) => [tag.id, tag.name])),
+      );
+    }
+    const map = byId ? await byId : new Map<string, string>();
     const names = items.map((item) => map.get(item) ?? normalizeTagName(item));
     return [...new Set(names)];
   };
@@ -219,6 +280,33 @@ export function buildSelectorPayload(
   const tags = splitTagValues(getStringArrayOption(options, "tag"));
   if (tags.length) selectors.tags = tags;
 
+  return selectors;
+}
+
+/**
+ * Selectors for batch commands with tags turned into names and the category
+ * filter resolved; the two lookups run concurrently.
+ */
+export async function resolveSelectors(
+  options: Record<string, unknown>,
+  baseUrl: string | undefined,
+  overrides: { ids?: string[] } = {},
+  resolveNames: (values: string[]) => Promise<string[]> = createTagResolver(
+    baseUrl,
+  ),
+  resolveCategory: (value: string) => Promise<string> = (value) =>
+    resolveCategoryId(value, baseUrl),
+) {
+  const categoryValue = getStringOption(options, "category");
+  const [selectors, categoryId] = await Promise.all([
+    resolveSelectorTags(
+      buildSelectorPayload(options, overrides),
+      baseUrl,
+      resolveNames,
+    ),
+    categoryValue ? resolveCategory(categoryValue) : undefined,
+  ]);
+  if (categoryId) selectors.categoryId = categoryId;
   return selectors;
 }
 

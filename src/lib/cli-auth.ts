@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 export const CLI_AUTH_REQUEST_TTL_MS = 10 * 60 * 1000;
 export const CLI_AUTH_POLL_INTERVAL_SECONDS = 2;
 export const DEFAULT_CLI_TOKEN_NAME = "Centavo CLI";
+export const CLI_TOKEN_LAST_USED_REFRESH_MS = 5 * 60 * 1000;
 
 export const CLI_AUTH_REQUEST_STATUSES = {
   pending: "pending",
@@ -226,6 +227,7 @@ export async function getCliTokenAuthFromRequest(
       id: true,
       revokedAt: true,
       expiresAt: true,
+      lastUsedAt: true,
       user: {
         select: {
           id: true,
@@ -242,10 +244,19 @@ export async function getCliTokenAuthFromRequest(
   if (token.revokedAt) return null;
   if (token.expiresAt && token.expiresAt.getTime() <= Date.now()) return null;
 
-  await prisma.cliToken.update({
-    where: { id: token.id },
-    data: { lastUsedAt: new Date() },
-  });
+  // lastUsedAt is informational, so refresh it at most once per interval
+  // instead of adding a write to every authenticated CLI request.
+  const now = Date.now();
+  if (
+    !token.lastUsedAt ||
+    now - token.lastUsedAt.getTime() >= CLI_TOKEN_LAST_USED_REFRESH_MS
+  ) {
+    await prisma.cliToken.update({
+      where: { id: token.id },
+      data: { lastUsedAt: new Date(now) },
+      select: { id: true },
+    });
+  }
 
   return {
     tokenId: token.id,

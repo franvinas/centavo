@@ -20,9 +20,15 @@ import type { Expense, Category } from "@/types";
 export default async function DashboardPage() {
   const user = await getCurrentUser();
   if (!user) redirect("/auth/signin");
-  const t = await getTranslations("dashboard");
-
-  const hasExpenses = await hasAnyExpenses(user.id);
+  // Start the month summary now (it is request-memoized) so it loads while
+  // the empty-state check runs instead of after it.
+  void getExpenseSummary(user.id, user.baseCurrency, user.timezone).catch(
+    () => {},
+  );
+  const [t, hasExpenses] = await Promise.all([
+    getTranslations("dashboard"),
+    hasAnyExpenses(user.id),
+  ]);
   if (!hasExpenses) {
     return <EmptyStateDashboard userName={user.name ?? "there"} />;
   }
@@ -44,19 +50,25 @@ export default async function DashboardPage() {
         <DashboardMetric
           userId={user.id}
           baseCurrency={user.baseCurrency}
+          timezone={user.timezone}
           monthLabel={monthLabel}
         />
       </Suspense>
 
       <div className="grid grid-cols-1 items-start gap-5 md:gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
         <Suspense fallback={<CategoryBreakdownSkeleton />}>
-          <DashboardCategoryBreakdown userId={user.id} />
+          <DashboardCategoryBreakdown
+            userId={user.id}
+            baseCurrency={user.baseCurrency}
+            timezone={user.timezone}
+          />
         </Suspense>
 
         <Suspense fallback={<RecentExpensesSkeleton />}>
           <DashboardRecentExpenses
             userId={user.id}
             baseCurrency={user.baseCurrency}
+            timezone={user.timezone}
           />
         </Suspense>
       </div>
@@ -67,14 +79,18 @@ export default async function DashboardPage() {
 async function DashboardMetric({
   userId,
   baseCurrency,
+  timezone,
   monthLabel,
 }: {
   userId: string;
   baseCurrency: string;
+  timezone: string | null;
   monthLabel: string;
 }) {
-  const t = await getTranslations("dashboard");
-  const summary = await getExpenseSummary(userId);
+  const [t, summary] = await Promise.all([
+    getTranslations("dashboard"),
+    getExpenseSummary(userId, baseCurrency, timezone),
+  ]);
 
   const totalSpent = summary.totalSpent;
   const lastMonthTotal = summary.lastMonthTotal;
@@ -130,9 +146,19 @@ async function DashboardMetric({
   );
 }
 
-async function DashboardCategoryBreakdown({ userId }: { userId: string }) {
-  const t = await getTranslations("dashboard");
-  const summary = await getExpenseSummary(userId);
+async function DashboardCategoryBreakdown({
+  userId,
+  baseCurrency,
+  timezone,
+}: {
+  userId: string;
+  baseCurrency: string;
+  timezone: string | null;
+}) {
+  const [t, summary] = await Promise.all([
+    getTranslations("dashboard"),
+    getExpenseSummary(userId, baseCurrency, timezone),
+  ]);
   const expenses: Expense[] = summary.recentExpenses.map(mapExpense);
 
   return (
@@ -154,12 +180,16 @@ async function DashboardCategoryBreakdown({ userId }: { userId: string }) {
 async function DashboardRecentExpenses({
   userId,
   baseCurrency,
+  timezone,
 }: {
   userId: string;
   baseCurrency: string;
+  timezone: string | null;
 }) {
-  const t = await getTranslations("dashboard");
-  const summary = await getExpenseSummary(userId);
+  const [t, summary] = await Promise.all([
+    getTranslations("dashboard"),
+    getExpenseSummary(userId, baseCurrency, timezone),
+  ]);
   const expenses: Expense[] = summary.recentExpenses.map((e) => ({
     ...mapExpense(e),
     baseCurrency,

@@ -1,6 +1,11 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { es } from "react-day-picker/locale";
-import { render, userEvent, cleanup } from "@/test-utils/react-testing";
+import {
+  render,
+  userEvent,
+  cleanup,
+  waitFor,
+} from "@/test-utils/react-testing";
 import { Calendar } from "../calendar";
 import { DatePicker } from "../date-picker";
 
@@ -19,6 +24,8 @@ describe("DatePicker", () => {
     await user.click(container.querySelector("button")!);
 
     const grid = () => baseElement.querySelector('[role="grid"]')!;
+    // The calendar is code-split and loads when the popover opens.
+    await waitFor(() => expect(grid()).not.toBeNull());
     expect(grid().getAttribute("aria-label")).toBe("October 2026");
     const selectedCell = baseElement.querySelector(
       '[role="gridcell"][aria-selected="true"]',
