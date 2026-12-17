@@ -10,7 +10,7 @@ import { ConversionNotice } from "@/components/expenses/conversion-notice";
 import { ChevronLeft, ChevronRight, SearchX } from "lucide-react";
 import type { Expense, Category } from "@/types";
 import { formatCurrency } from "@/lib/format";
-import { parseTagFilter } from "@/lib/validations/tag";
+import { parseTagFilter } from "@/lib/tag-names";
 
 interface ExpensesClientProps {
   expenses: Expense[];

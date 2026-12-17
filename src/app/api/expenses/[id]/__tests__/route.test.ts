@@ -140,10 +140,7 @@ describe("DELETE /api/expenses/[id]", () => {
 
   it("deletes an expense", async () => {
     mockAuth();
-    prismaMock.expense.findFirst.mockResolvedValue(
-      createPrismaExpense() as never,
-    );
-    prismaMock.expense.delete.mockResolvedValue({} as never);
+    prismaMock.expense.deleteMany.mockResolvedValue({ count: 1 } as never);
 
     const res = await DELETE(createRequest("/api/expenses/exp-1"), routeParams);
     const body = await res.json();
@@ -154,7 +151,7 @@ describe("DELETE /api/expenses/[id]", () => {
 
   it("returns 404 when expense not found", async () => {
     mockAuth();
-    prismaMock.expense.findFirst.mockResolvedValue(null as never);
+    prismaMock.expense.deleteMany.mockResolvedValue({ count: 0 } as never);
 
     const res = await DELETE(createRequest("/api/expenses/exp-1"), routeParams);
     expect(res.status).toBe(404);

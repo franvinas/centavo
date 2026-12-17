@@ -2,7 +2,8 @@ import fs from "node:fs/promises";
 import { createApiClient } from "../lib/api";
 import { parseCsv, stringifyCsv } from "../lib/csv";
 import {
-  buildSelectorPayload,
+  categoryRequest,
+  createCategoryResolver,
   createTagResolver,
   formatMoney,
   getBooleanOption,
@@ -10,11 +11,11 @@ import {
   getNumberOption,
   getStringArrayOption,
   getStringOption,
+  looksLikeId,
   maybeConfirm,
   readInputFile,
   resolveCategoryId,
-  resolveOptionalCategoryId,
-  resolveSelectorTags,
+  resolveSelectors,
 } from "../lib/helpers";
 import { printJson, printKeyValue, printTable } from "../lib/output";
 import type { CommandSpec, ParsedCommandInput } from "../lib/types";
@@ -24,6 +25,7 @@ interface ExpenseRecord {
   amount: number | string;
   currency: string;
   baseAmount: number | string | null;
+  baseCurrency?: string;
   conversionPending?: boolean;
   usdAmount?: number | string | null;
   usdExchangeRate?: number | string | null;
@@ -164,8 +166,13 @@ async function buildEditPlan(
   const id = input.positionals[0];
   const ids = id ? [id] : undefined;
   const data: Record<string, unknown> = {};
+  // Category and tag lookups are independent: start them all, share one
+  // fetch per list, and wait once. When a value is given more than once the
+  // last one wins, as when they were resolved one after another.
   const resolveTags = createTagResolver(baseUrl);
-  let replaceTags: string[] | undefined;
+  const resolveCategory = createCategoryResolver(baseUrl);
+  const categoryIds: Array<Promise<string>> = [];
+  const replacements: Array<Promise<string[]>> = [];
 
   if (id && getStringArrayOption(input.options, "tag").length) {
     throw new Error(
@@ -189,7 +196,7 @@ async function buildEditPlan(
 
   const categoryValue = getStringOption(input.options, "category");
   if (ids?.length && categoryValue) {
-    data.categoryId = await resolveCategoryId(categoryValue, baseUrl);
+    categoryIds.push(resolveCategory(categoryValue));
   }
 
   for (const setValue of getStringArrayOption(input.options, "set")) {
@@ -202,13 +209,13 @@ async function buildEditPlan(
     }
 
     if (field === "category") {
-      data.categoryId = await resolveCategoryId(rawValue, baseUrl);
+      categoryIds.push(resolveCategory(rawValue));
     } else if (field === "amount") {
       data.amount = Number(rawValue);
     } else if (field === "clear-notes") {
       data.clearNotes = rawValue === "true";
     } else if (field === "tags") {
-      replaceTags = await resolveTags([rawValue]);
+      replacements.push(resolveTags([rawValue]));
     } else {
       data[field] = rawValue;
     }
@@ -220,21 +227,38 @@ async function buildEditPlan(
 
   const tagsOption = getStringOption(input.options, "tags");
   if (tagsOption !== undefined) {
-    replaceTags = await resolveTags([tagsOption]);
+    replacements.push(resolveTags([tagsOption]));
   }
+
+  const [
+    addTags,
+    removeTags,
+    resolvedCategories,
+    resolvedReplacements,
+    selectors,
+  ] = await Promise.all([
+    resolveTags(getStringArrayOption(input.options, "add-tag")),
+    resolveTags(getStringArrayOption(input.options, "remove-tag")),
+    Promise.all(categoryIds),
+    Promise.all(replacements),
+    resolveSelectors(
+      // In single mode --category sets the category; it is not a filter.
+      ids?.length ? { ...input.options, category: undefined } : input.options,
+      baseUrl,
+      ids ? { ids } : {},
+      resolveTags,
+      resolveCategory,
+    ),
+  ]);
+  if (resolvedCategories.length) data.categoryId = resolvedCategories.at(-1);
+  let replaceTags = resolvedReplacements.at(-1);
+
   if (getBooleanOption(input.options, "clear-tags")) {
     if (replaceTags?.length) {
       throw new Error("Cannot use --clear-tags together with --tags.");
     }
     replaceTags = [];
   }
-
-  const addTags = await resolveTags(
-    getStringArrayOption(input.options, "add-tag"),
-  );
-  const removeTags = await resolveTags(
-    getStringArrayOption(input.options, "remove-tag"),
-  );
 
   if (replaceTags !== undefined) {
     // The bulk endpoint only adds/removes tags; replacing the whole set is a
@@ -257,15 +281,6 @@ async function buildEditPlan(
 
   if (addTags.length) data.addTags = addTags;
   if (removeTags.length) data.removeTags = removeTags;
-
-  const selectors = await resolveSelectorTags(
-    buildSelectorPayload(input.options, ids ? { ids } : {}),
-    baseUrl,
-    resolveTags,
-  );
-  if (!ids?.length && categoryValue) {
-    selectors.categoryId = await resolveCategoryId(categoryValue, baseUrl);
-  }
 
   return { mode: "bulk", payload: { selectors, data } };
 }
@@ -350,28 +365,33 @@ const addCommand: CommandSpec = {
     const tagValues = getStringArrayOption(input.options, "tag");
     const tagsOption = getStringOption(input.options, "tags");
     if (tagsOption) tagValues.push(tagsOption);
-    const tags = await createTagResolver(context.baseUrl)(tagValues);
 
-    const currentUser = await getCurrentUser(context.baseUrl);
-    const api = await createApiClient({ baseUrl: context.baseUrl });
-    const response = await api.request<{ expense: ExpenseRecord }>(
-      "/api/expenses",
-      {
+    // Independent lookups run together; each is skipped when not needed
+    // (the user only for a default currency, the tag list only for tag IDs,
+    // the category list only for category names).
+    const withCategory = categoryRequest(categoryValue, context.baseUrl);
+    const currencyOption = getStringOption(input.options, "currency");
+    const [tags, currency, api] = await Promise.all([
+      createTagResolver(context.baseUrl)(tagValues),
+      currencyOption ??
+        getCurrentUser(context.baseUrl).then((user) => user.baseCurrency),
+      createApiClient({ baseUrl: context.baseUrl }),
+    ]);
+    const response = await withCategory((categoryId) =>
+      api.request<{ expense: ExpenseRecord }>("/api/expenses", {
         method: "POST",
         json: {
           amount,
-          currency:
-            getStringOption(input.options, "currency") ??
-            currentUser.baseCurrency,
+          currency,
           description,
-          categoryId: await resolveCategoryId(categoryValue, context.baseUrl),
+          categoryId,
           date:
             getStringOption(input.options, "date") ??
             new Date().toISOString().slice(0, 10),
           notes: getStringOption(input.options, "notes"),
           tags,
         },
-      },
+      }),
     );
 
     if (getBooleanOption(input.options, "json")) {
@@ -444,37 +464,59 @@ const listCommand: CommandSpec = {
     "centavo expense list --tag work --tag reimbursable --from 2026-01-01 --json",
   ],
   run: async (context, input) => {
-    const categoryId = await resolveOptionalCategoryId(
-      getStringOption(input.options, "category"),
-      context.baseUrl,
-    );
-    const api = await createApiClient({ baseUrl: context.baseUrl });
-    const search = new URLSearchParams();
+    const categoryValue = getStringOption(input.options, "category");
+    const [api, tags] = await Promise.all([
+      createApiClient({ baseUrl: context.baseUrl }),
+      createTagResolver(context.baseUrl)(
+        getStringArrayOption(input.options, "tag"),
+      ),
+    ]);
 
-    for (const key of ["search", "from", "to"] as const) {
-      const value = getStringOption(input.options, key);
-      if (value) search.set(key, value);
+    const fetchExpenses = (categoryId: string | undefined) => {
+      const search = new URLSearchParams();
+      for (const key of ["search", "from", "to"] as const) {
+        const value = getStringOption(input.options, key);
+        if (value) search.set(key, value);
+      }
+      if (categoryId) search.set("categoryId", categoryId);
+      if (tags.length) search.set("tags", tags.join(","));
+      const page = getNumberOption(input.options, "page");
+      const limit = getNumberOption(input.options, "limit");
+      if (page !== undefined) search.set("page", String(page));
+      if (limit !== undefined) search.set("limit", String(limit));
+
+      return api.request<{
+        expenses: ExpenseRecord[];
+        total: number;
+        page: number;
+        totalPages: number;
+        totalAmount?: number;
+        pendingConversionCount?: number;
+        baseCurrency?: string;
+      }>(`/api/expenses?${search.toString()}`, {
+        method: "GET",
+      });
+    };
+
+    let response;
+    if (!categoryValue) {
+      response = await fetchExpenses(undefined);
+    } else if (looksLikeId(categoryValue)) {
+      // Likely an ID: list with it while confirming it against the user's
+      // categories, and only re-query if it turns out to be a name.
+      const [categoryId, speculative] = await Promise.all([
+        resolveCategoryId(categoryValue, context.baseUrl),
+        fetchExpenses(categoryValue),
+      ]);
+      response =
+        categoryId === categoryValue
+          ? speculative
+          : await fetchExpenses(categoryId);
+    } else {
+      response = await fetchExpenses(
+        await resolveCategoryId(categoryValue, context.baseUrl),
+      );
     }
-    if (categoryId) search.set("categoryId", categoryId);
-    const tags = await createTagResolver(context.baseUrl)(
-      getStringArrayOption(input.options, "tag"),
-    );
-    if (tags.length) search.set("tags", tags.join(","));
-    const page = getNumberOption(input.options, "page");
-    const limit = getNumberOption(input.options, "limit");
-    if (page !== undefined) search.set("page", String(page));
-    if (limit !== undefined) search.set("limit", String(limit));
-
-    const response = await api.request<{
-      expenses: ExpenseRecord[];
-      total: number;
-      page: number;
-      totalPages: number;
-      totalAmount?: number;
-      pendingConversionCount?: number;
-    }>(`/api/expenses?${search.toString()}`, {
-      method: "GET",
-    });
 
     if (getBooleanOption(input.options, "json")) {
       printJson(response);
@@ -483,7 +525,12 @@ const listCommand: CommandSpec = {
 
     process.stdout.write(`Found ${response.total} expense(s).\n`);
     if (response.totalAmount !== undefined) {
-      const { baseCurrency } = await getCurrentUser(context.baseUrl);
+      // Every expense carries the display currency; only ask for the user
+      // when an older server sent neither it nor any rows.
+      const baseCurrency =
+        response.baseCurrency ??
+        response.expenses[0]?.baseCurrency ??
+        (await getCurrentUser(context.baseUrl)).baseCurrency;
       const pending = response.pendingConversionCount ?? 0;
       process.stdout.write(
         `Total: ${formatMoney(response.totalAmount, baseCurrency)}${
@@ -876,17 +923,11 @@ const deleteCommand: CommandSpec = {
   ],
   run: async (context, input) => {
     const ids = input.positionals[0] ? [input.positionals[0]] : undefined;
-    const selectors = await resolveSelectorTags(
-      buildSelectorPayload(input.options, ids ? { ids } : {}),
+    const selectors = await resolveSelectors(
+      input.options,
       context.baseUrl,
+      ids ? { ids } : {},
     );
-    const categoryValue = getStringOption(input.options, "category");
-    if (categoryValue) {
-      selectors.categoryId = await resolveCategoryId(
-        categoryValue,
-        context.baseUrl,
-      );
-    }
 
     const preview = getBooleanOption(input.options, "preview");
     const yes = getBooleanOption(input.options, "yes");
@@ -986,17 +1027,7 @@ const exportCommand: CommandSpec = {
   ],
   run: async (context, input) => {
     const format = getStringOption(input.options, "format") ?? "json";
-    const selectors = await resolveSelectorTags(
-      buildSelectorPayload(input.options),
-      context.baseUrl,
-    );
-    const categoryValue = getStringOption(input.options, "category");
-    if (categoryValue) {
-      selectors.categoryId = await resolveCategoryId(
-        categoryValue,
-        context.baseUrl,
-      );
-    }
+    const selectors = await resolveSelectors(input.options, context.baseUrl);
 
     const search = new URLSearchParams();
     for (const [key, value] of Object.entries(selectors)) {

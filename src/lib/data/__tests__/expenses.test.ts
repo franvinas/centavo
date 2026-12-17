@@ -3,6 +3,14 @@ import { prismaMock, resetPrismaMock } from "@/test-utils/prisma-mock";
 import { createPrismaExpense } from "@/test-utils/factories";
 import { getExpenses, getExpenseById, getExpenseSummary } from "../expenses";
 
+// groupBy's overloads defeat the deep mock's typing.
+const mockGroupBy = (value: unknown) =>
+  (
+    prismaMock.expense.groupBy as unknown as {
+      mockResolvedValue: (value: unknown) => void;
+    }
+  ).mockResolvedValue(value);
+
 beforeEach(() => {
   resetPrismaMock();
 });
@@ -14,7 +22,9 @@ describe("getExpenses", () => {
       createPrismaExpense({ description: "Dinner" }),
     ];
     prismaMock.expense.findMany.mockResolvedValue(expenses as never);
-    prismaMock.expense.count.mockResolvedValue(2 as never);
+    mockGroupBy([
+      { currency: "USD", _sum: { amount: 0 }, _count: { _all: 2 } },
+    ] as never);
 
     const result = await getExpenses({ userId: "user-1" });
 
@@ -34,7 +44,9 @@ describe("getExpenses", () => {
 
   it("applies date filters", async () => {
     prismaMock.expense.findMany.mockResolvedValue([] as never);
-    prismaMock.expense.count.mockResolvedValue(0 as never);
+    mockGroupBy([
+      { currency: "USD", _sum: { amount: 0 }, _count: { _all: 0 } },
+    ] as never);
 
     await getExpenses({
       userId: "user-1",
@@ -56,7 +68,9 @@ describe("getExpenses", () => {
 
   it("applies category filter", async () => {
     prismaMock.expense.findMany.mockResolvedValue([] as never);
-    prismaMock.expense.count.mockResolvedValue(0 as never);
+    mockGroupBy([
+      { currency: "USD", _sum: { amount: 0 }, _count: { _all: 0 } },
+    ] as never);
 
     await getExpenses({ userId: "user-1", categoryId: "cat-1" });
 
@@ -69,7 +83,9 @@ describe("getExpenses", () => {
 
   it("applies search filter", async () => {
     prismaMock.expense.findMany.mockResolvedValue([] as never);
-    prismaMock.expense.count.mockResolvedValue(0 as never);
+    mockGroupBy([
+      { currency: "USD", _sum: { amount: 0 }, _count: { _all: 0 } },
+    ] as never);
 
     await getExpenses({ userId: "user-1", search: "lunch" });
 
@@ -84,7 +100,9 @@ describe("getExpenses", () => {
 
   it("handles pagination", async () => {
     prismaMock.expense.findMany.mockResolvedValue([] as never);
-    prismaMock.expense.count.mockResolvedValue(100 as never);
+    mockGroupBy([
+      { currency: "USD", _sum: { amount: 0 }, _count: { _all: 100 } },
+    ] as never);
 
     const result = await getExpenses({ userId: "user-1", page: 2, limit: 10 });
 
@@ -128,6 +146,56 @@ describe("getExpenseById", () => {
 
     const result = await getExpenseById("nonexistent", "user-1");
     expect(result).toBeNull();
+  });
+});
+
+describe("getExpenses totals", () => {
+  const rates = {
+    USD: { rate: 1, date: "2025-01-15", source: "identity" },
+    ARS: {
+      rate: 1000,
+      date: "2025-01-15",
+      source: "argentinadatos:blue:venta",
+    },
+  };
+
+  it("sums display-currency rows in SQL and converts only the others", async () => {
+    prismaMock.user.findUnique.mockResolvedValue({
+      baseCurrency: "ARS",
+    } as never);
+    mockGroupBy([
+      { currency: "ARS", _sum: { amount: 1234.56 }, _count: { _all: 3 } },
+      { currency: "USD", _sum: { amount: 12 }, _count: { _all: 2 } },
+    ] as never);
+    prismaMock.expense.findMany
+      // page
+      .mockResolvedValueOnce([] as never)
+      // foreign-currency rows with their rate snapshots
+      .mockResolvedValueOnce([
+        createPrismaExpense({
+          amount: 10,
+          currency: "USD",
+          usdAmount: 10,
+          conversionRates: rates,
+        }),
+        createPrismaExpense({
+          amount: 2,
+          currency: "USD",
+          usdAmount: null,
+          conversionRates: null,
+        }),
+      ] as never);
+
+    const result = await getExpenses({ userId: "user-1" });
+
+    expect(result.total).toBe(5);
+    expect(result.totalAmount).toBe(1234.56 + 10000);
+    expect(result.pendingConversionCount).toBe(1);
+    expect(prismaMock.expense.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: { userId: "user-1", currency: { not: "ARS" } },
+      }),
+    );
   });
 });
 

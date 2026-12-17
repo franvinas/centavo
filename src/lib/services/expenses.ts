@@ -14,7 +14,13 @@ import {
   flattenExpenseTags,
   resolveTagIds,
 } from "./tags";
-import { presentExpense } from "@/lib/expense-valuation";
+import {
+  presentExpense,
+  readConversionRates,
+  type ConversionRates,
+} from "@/lib/expense-valuation";
+import { CURRENCIES } from "@/lib/constants";
+import { mapWithConcurrency } from "@/lib/async";
 import {
   type ExpenseSelectorInput,
   bulkExpenseDeleteSchema,
@@ -25,6 +31,10 @@ import {
 type DbClient = typeof prisma | Prisma.TransactionClient;
 
 const expenseInclude = { category: true, tags: expenseTagsInclude } as const;
+const expenseOrderBy = [
+  { date: "desc" as const },
+  { createdAt: "desc" as const },
+];
 
 function present<T extends Parameters<typeof flattenExpenseTags>[0]>(
   expense: T & Parameters<typeof presentExpense>[0],
@@ -55,7 +65,7 @@ function buildExpenseWhere(
   }
 
   if (selectors.tags?.length) {
-    where.tags = anyTagWhere(selectors.tags);
+    where.tags = anyTagWhere(selectors.tags, userId);
   }
 
   const date: Record<string, Date> = {};
@@ -92,17 +102,148 @@ async function getUserBaseCurrency(db: DbClient, userId: string) {
   return dbUser?.baseCurrency ?? "USD";
 }
 
+async function findOwnedCategoryIds(
+  db: DbClient,
+  userId: string,
+  categoryIds: string[],
+) {
+  const unique = [...new Set(categoryIds)];
+  if (unique.length === 0) return new Set<string>();
+  const categories = await db.category.findMany({
+    where: { userId, id: { in: unique } },
+    select: { id: true },
+  });
+  return new Set(categories.map((category) => category.id));
+}
+
+// Concurrent quote lookups per request; the rate module dedupes same-date
+// fetches, so this only bounds how many distinct dates hit upstream at once.
+const VALUATION_CONCURRENCY = 6;
+// Fallback quotes (weekends, not-yet-published days) are final after this.
+const SETTLED_QUOTE_DAYS = 7;
+
+/**
+ * A complete rate snapshot already stored on one of the user's expenses for
+ * the same date, so creating another expense for that day needs no upstream
+ * HTTP call. Recent snapshots are reused only when every quote is that day's
+ * own quote; a fallback quote could still be superseded by a later publish.
+ */
+async function findStoredRates(
+  db: DbClient,
+  userId: string,
+  date: string,
+): Promise<ConversionRates | null> {
+  const settledBefore = new Date(Date.now() - SETTLED_QUOTE_DAYS * 86400000)
+    .toISOString()
+    .slice(0, 10);
+  const rows = await db.expense.findMany({
+    where: { userId, date: new Date(date) },
+    select: { conversionRates: true },
+    orderBy: { createdAt: "desc" },
+    take: 3,
+  });
+  for (const row of rows ?? []) {
+    const rates = readConversionRates(row.conversionRates);
+    if (
+      CURRENCIES.every(
+        (currency) =>
+          rates[currency] &&
+          (date < settledBefore || rates[currency].date === date),
+      )
+    ) {
+      return rates;
+    }
+  }
+  return null;
+}
+
+async function resolveValuation(
+  db: DbClient,
+  userId: string,
+  amount: number,
+  currency: string,
+  date: string,
+  storedRates?: Promise<ConversionRates | null>,
+) {
+  const stored = await (storedRates ??
+    findStoredRates(db, userId, date).catch(() => null));
+  return buildValuation(
+    amount,
+    currency,
+    date,
+    stored ? { conversionRates: stored } : undefined,
+  );
+}
+
+/** Resolves valuations for many rows, sharing one stored-rate lookup per date. */
+async function resolveValuations(
+  userId: string,
+  items: Array<{ amount: number; currency: string; date: string }>,
+) {
+  const storedByDate = new Map<string, Promise<ConversionRates | null>>();
+  return mapWithConcurrency(items, VALUATION_CONCURRENCY, (item) => {
+    let stored = storedByDate.get(item.date);
+    if (!stored) {
+      stored = findStoredRates(prisma, userId, item.date).catch(() => null);
+      storedByDate.set(item.date, stored);
+    }
+    return resolveValuation(
+      prisma,
+      userId,
+      item.amount,
+      item.currency,
+      item.date,
+      stored,
+    );
+  });
+}
+
+async function resolveTagIdMap(db: DbClient, userId: string, names: string[]) {
+  const unique = [...new Set(names)];
+  const ids = await resolveTagIds(db, userId, unique);
+  return new Map(unique.map((name, index) => [name, ids[index]]));
+}
+
+/** Insert a validated expense whose category and valuation are resolved. */
+function insertExpense(
+  db: DbClient,
+  userId: string,
+  input: CreateExpenseInput,
+  valuation: Awaited<ReturnType<typeof buildValuation>>,
+  tagIdsByName: Map<string, string>,
+) {
+  const tagIds = [...new Set(input.tags ?? [])].map((name) =>
+    tagIdsByName.get(name)!,
+  );
+  return db.expense.create({
+    data: {
+      userId,
+      amount: input.amount,
+      currency: input.currency,
+      ...valuation,
+      description: input.description,
+      categoryId: input.categoryId,
+      date: new Date(input.date),
+      notes: input.notes || null,
+      tags: { create: tagIds.map((tagId) => ({ tagId })) },
+    },
+    include: expenseInclude,
+  });
+}
+
 async function createExpenseWithClient(
   db: DbClient,
   userId: string,
   input: CreateExpenseInput,
   preparedValuation?: Awaited<ReturnType<typeof buildValuation>>,
 ) {
-  await ensureCategoryBelongsToUser(db, userId, input.categoryId);
-
-  const valuation =
+  // The ownership check and the quote lookup are independent; tags are only
+  // created once the category is known to be valid.
+  const [, valuation] = await Promise.all([
+    ensureCategoryBelongsToUser(db, userId, input.categoryId),
     preparedValuation ??
-    (await buildValuation(input.amount, input.currency, input.date));
+      resolveValuation(db, userId, input.amount, input.currency, input.date),
+  ]);
   const tagIds = await resolveTagIds(db, userId, input.tags ?? []);
 
   return db.expense.create({
@@ -121,6 +262,62 @@ async function createExpenseWithClient(
   });
 }
 
+const existingExpenseSelect = {
+  id: true,
+  amount: true,
+  currency: true,
+  date: true,
+  updatedAt: true,
+  usdAmount: true,
+  usdExchangeRate: true,
+  conversionRates: true,
+} as const;
+
+type ExistingExpense = {
+  amount: unknown;
+  currency: string;
+  date: Date;
+  usdAmount?: unknown;
+  usdExchangeRate?: unknown;
+  conversionRates?: unknown;
+};
+
+/** Scalar column changes for one expense; no ownership checks or tags. */
+async function buildScalarUpdate(
+  db: DbClient,
+  userId: string,
+  existing: ExistingExpense,
+  input: UpdateExpenseInput,
+) {
+  const updateData: Record<string, unknown> = {};
+  if (input.description !== undefined)
+    updateData.description = input.description;
+  if (input.date !== undefined) updateData.date = new Date(input.date);
+  if (input.notes !== undefined) updateData.notes = input.notes || null;
+  if (input.categoryId !== undefined) updateData.categoryId = input.categoryId;
+
+  const amount = input.amount ?? Number(existing.amount);
+  const currency = input.currency ?? existing.currency;
+  const existingDate = existing.date.toISOString().slice(0, 10);
+  const date = input.date ?? existingDate;
+  const quoteChanged = currency !== existing.currency || date !== existingDate;
+  if (
+    quoteChanged ||
+    (input.amount !== undefined && amount !== Number(existing.amount))
+  ) {
+    Object.assign(
+      updateData,
+      quoteChanged
+        ? await resolveValuation(db, userId, amount, currency, date)
+        : await buildValuation(amount, currency, date, existing),
+    );
+    updateData.amount = amount;
+    updateData.currency = currency;
+  }
+
+  return updateData;
+}
+
 async function buildExpenseUpdateData(
   db: DbClient,
   userId: string,
@@ -129,19 +326,16 @@ async function buildExpenseUpdateData(
 ) {
   const existing = await db.expense.findFirst({
     where: { id: expenseId, userId },
+    select: existingExpenseSelect,
   });
   if (!existing) throw new Error("Expense not found");
 
-  const updateData: Record<string, unknown> = {};
-  if (input.description !== undefined)
-    updateData.description = input.description;
-  if (input.date !== undefined) updateData.date = new Date(input.date);
-  if (input.notes !== undefined) updateData.notes = input.notes || null;
-
-  if (input.categoryId !== undefined) {
-    await ensureCategoryBelongsToUser(db, userId, input.categoryId);
-    updateData.categoryId = input.categoryId;
-  }
+  const [, updateData] = await Promise.all([
+    input.categoryId !== undefined
+      ? ensureCategoryBelongsToUser(db, userId, input.categoryId)
+      : null,
+    buildScalarUpdate(db, userId, existing, input),
+  ]);
 
   if (input.tags !== undefined) {
     const tagIds = await resolveTagIds(db, userId, input.tags);
@@ -149,29 +343,6 @@ async function buildExpenseUpdateData(
       deleteMany: {},
       create: tagIds.map((tagId) => ({ tagId })),
     };
-  }
-
-  const amount = input.amount ?? Number(existing.amount);
-  const currency = input.currency ?? existing.currency;
-  const date = input.date ?? existing.date.toISOString().slice(0, 10);
-  const quoteChanged =
-    currency !== existing.currency ||
-    date !== existing.date.toISOString().slice(0, 10);
-  if (
-    quoteChanged ||
-    (input.amount !== undefined && amount !== Number(existing.amount))
-  ) {
-    Object.assign(
-      updateData,
-      await buildValuation(
-        amount,
-        currency,
-        date,
-        quoteChanged ? undefined : existing,
-      ),
-    );
-    updateData.amount = amount;
-    updateData.currency = currency;
   }
 
   return { updateData, updatedAt: existing.updatedAt };
@@ -182,8 +353,12 @@ export async function createExpenseForUser(
   input: CreateExpenseInput,
 ) {
   const parsed = createExpenseSchema.parse(input);
-  const expense = await createExpenseWithClient(getExpenseDb(), userId, parsed);
-  return present(expense, await getUserBaseCurrency(getExpenseDb(), userId));
+  const db = getExpenseDb();
+  const [expense, baseCurrency] = await Promise.all([
+    createExpenseWithClient(db, userId, parsed),
+    getUserBaseCurrency(db, userId),
+  ]);
+  return present(expense, baseCurrency);
 }
 
 export async function updateExpenseForUser(
@@ -192,28 +367,26 @@ export async function updateExpenseForUser(
   input: UpdateExpenseInput,
 ) {
   const parsed = updateExpenseSchema.parse(input);
-  const { updateData, updatedAt } = await buildExpenseUpdateData(
-    getExpenseDb(),
-    userId,
-    expenseId,
-    parsed,
-  );
+  const db = getExpenseDb();
+  const [{ updateData, updatedAt }, baseCurrency] = await Promise.all([
+    buildExpenseUpdateData(db, userId, expenseId, parsed),
+    getUserBaseCurrency(db, userId),
+  ]);
 
-  const expense = await getExpenseDb().expense.update({
+  const expense = await db.expense.update({
     where: { id: expenseId, userId, updatedAt },
     data: updateData,
     include: expenseInclude,
   });
-  return present(expense, await getUserBaseCurrency(getExpenseDb(), userId));
+  return present(expense, baseCurrency);
 }
 
 export async function deleteExpenseForUser(userId: string, expenseId: string) {
-  const existing = await getExpenseDb().expense.findFirst({
+  // One scoped statement: checks ownership and deletes in a single round-trip.
+  const { count } = await getExpenseDb().expense.deleteMany({
     where: { id: expenseId, userId },
   });
-  if (!existing) throw new Error("Expense not found");
-
-  await getExpenseDb().expense.delete({ where: { id: expenseId } });
+  if (count === 0) throw new Error("Expense not found");
   return { success: true };
 }
 
@@ -221,12 +394,14 @@ export async function listExpensesForUser(
   userId: string,
   selectors: ExpenseSelectorInput = {},
 ) {
-  const expenses = await prisma.expense.findMany({
-    where: buildExpenseWhere(userId, selectors),
-    include: expenseInclude,
-    orderBy: [{ date: "desc" }, { createdAt: "desc" }],
-  });
-  const currency = await getUserBaseCurrency(getExpenseDb(), userId);
+  const [expenses, currency] = await Promise.all([
+    prisma.expense.findMany({
+      where: buildExpenseWhere(userId, selectors),
+      include: expenseInclude,
+      orderBy: expenseOrderBy,
+    }),
+    getUserBaseCurrency(getExpenseDb(), userId),
+  ]);
   return expenses.map((expense) => present(expense, currency));
 }
 
@@ -243,9 +418,9 @@ export async function bulkUpdateExpensesForUser(
   },
 ) {
   const parsed = bulkExpenseUpdateSchema.parse(input);
-  const expenses = await listExpensesForUser(userId, parsed.selectors);
 
   if (parsed.preview) {
+    const expenses = await listExpensesForUser(userId, parsed.selectors);
     return {
       preview: true,
       matched: expenses.length,
@@ -254,77 +429,112 @@ export async function bulkUpdateExpensesForUser(
     };
   }
 
-  // Resolve external quotes before opening a database transaction.
-  const updates: Array<{
-    expense: (typeof expenses)[number];
-    updateData: Record<string, unknown>;
-  }> = [];
-  for (const expense of expenses) {
-    const { updateData } = await buildExpenseUpdateData(
-      prisma,
-      userId,
-      expense.id,
-      {
-        amount: parsed.data.amount,
-        currency: parsed.data.currency,
-        description: parsed.data.description,
-        categoryId: parsed.data.categoryId,
-        date: parsed.data.date,
-        notes: parsed.data.clearNotes ? "" : parsed.data.notes,
-      },
-    );
-    if (parsed.data.clearNotes) updateData.notes = null;
-    updates.push({ expense, updateData });
+  const rows = await prisma.expense.findMany({
+    where: buildExpenseWhere(userId, parsed.selectors),
+    select: existingExpenseSelect,
+    orderBy: expenseOrderBy,
+  });
+  if (rows.length === 0) {
+    return { preview: false, matched: 0, changed: 0, items: [] };
   }
+
+  const changes: UpdateExpenseInput = {
+    amount: parsed.data.amount,
+    currency: parsed.data.currency,
+    description: parsed.data.description,
+    categoryId: parsed.data.categoryId,
+    date: parsed.data.date,
+    notes: parsed.data.clearNotes ? "" : parsed.data.notes,
+  };
+  // Without amount/currency/date changes every row gets the same columns, so
+  // one guarded UPDATE replaces a statement per row.
+  const uniform =
+    changes.amount === undefined &&
+    changes.currency === undefined &&
+    changes.date === undefined;
+
+  // Check ownership once and resolve external quotes before opening a
+  // database transaction.
+  const [, baseCurrency, updates] = await Promise.all([
+    changes.categoryId !== undefined
+      ? ensureCategoryBelongsToUser(prisma, userId, changes.categoryId)
+      : null,
+    getUserBaseCurrency(prisma, userId),
+    uniform
+      ? buildScalarUpdate(prisma, userId, rows[0], changes).then((data) =>
+          rows.map(() => data),
+        )
+      : mapWithConcurrency(rows, VALUATION_CONCURRENCY, (row) =>
+          buildScalarUpdate(prisma, userId, row, changes),
+        ),
+  ]);
+  if (parsed.data.clearNotes) for (const data of updates) data.notes = null;
+
+  const ids = rows.map((row) => row.id);
   const { addTags = [], removeTags = [] } = parsed.data;
   const updatedExpenses = await prisma.$transaction(async (tx) => {
-    const addTagIds = await resolveTagIds(tx, userId, addTags);
-    // Nested deleteMany only takes scalar filters, so resolve ids first.
-    const removeTagIds = removeTags.length
-      ? (
-          await tx.tag.findMany({
-            where: { userId, name: { in: removeTags } },
-            select: { id: true },
-          })
-        ).map((tag) => tag.id)
-      : [];
-    if (addTagIds.length || removeTagIds.length) {
-      for (const update of updates) {
-        update.updateData.tags = {
-          ...(removeTagIds.length
-            ? { deleteMany: { tagId: { in: removeTagIds } } }
-            : {}),
-          ...(addTagIds.length
-            ? {
-                createMany: {
-                  data: addTagIds.map((tagId) => ({ tagId })),
-                  skipDuplicates: true,
-                },
-              }
-            : {}),
-        };
+    const [addTagIds, removeTagIds] = await Promise.all([
+      resolveTagIds(tx, userId, addTags),
+      // Nested deleteMany only takes scalar filters, so resolve ids first.
+      removeTags.length
+        ? tx.tag
+            .findMany({
+              where: { userId, name: { in: removeTags } },
+              select: { id: true },
+            })
+            .then((tags) => tags.map((tag) => tag.id))
+        : [],
+    ]);
+
+    // updatedAt guards against concurrent edits, as the per-row path does.
+    if (uniform) {
+      const { count } = await tx.expense.updateMany({
+        where: {
+          userId,
+          OR: rows.map((row) => ({ id: row.id, updatedAt: row.updatedAt })),
+        },
+        data: updates[0],
+      });
+      if (count !== rows.length) {
+        throw new Error("Expenses changed while updating; please retry");
+      }
+    } else {
+      for (const [index, row] of rows.entries()) {
+        await tx.expense.update({
+          where: { id: row.id, userId, updatedAt: row.updatedAt },
+          data: updates[index],
+          select: { id: true },
+        });
       }
     }
-    const results = [];
-    for (const { expense, updateData } of updates) {
-      results.push(
-        await tx.expense.update({
-          where: { id: expense.id, userId, updatedAt: expense.updatedAt },
-          data: updateData,
-          include: expenseInclude,
-        }),
-      );
+
+    if (removeTagIds.length) {
+      await tx.expenseTag.deleteMany({
+        where: { expenseId: { in: ids }, tagId: { in: removeTagIds } },
+      });
     }
-    return results;
+    if (addTagIds.length) {
+      await tx.expenseTag.createMany({
+        data: ids.flatMap((expenseId) =>
+          addTagIds.map((tagId) => ({ expenseId, tagId })),
+        ),
+        skipDuplicates: true,
+      });
+    }
+
+    const updated = await tx.expense.findMany({
+      where: { userId, id: { in: ids } },
+      include: expenseInclude,
+    });
+    const byId = new Map(updated.map((expense) => [expense.id, expense]));
+    return ids.flatMap((id) => byId.get(id) ?? []);
   });
 
   return {
     preview: false,
-    matched: expenses.length,
+    matched: rows.length,
     changed: updatedExpenses.length,
-    items: updatedExpenses.map((expense) =>
-      present(expense, expenses[0]?.baseCurrency ?? "USD"),
-    ),
+    items: updatedExpenses.map((expense) => present(expense, baseCurrency)),
   };
 }
 
@@ -390,17 +600,18 @@ export async function importExpensesForUser(
   if (errors.length && !parsed.continueOnError && !parsed.dryRun) {
     throw new Error(`Row ${errors[0].index + 1}: ${errors[0].message}`);
   }
+  // One ownership query for every category referenced by the import.
+  const ownedCategories = await findOwnedCategoryIds(
+    prisma,
+    userId,
+    validItems.map(({ input }) => input.categoryId),
+  );
+  const categoryErrors = validItems
+    .filter(({ input }) => !ownedCategories.has(input.categoryId))
+    .map(({ index }) => ({ index, message: "Category not found" }));
+
   if (parsed.dryRun) {
-    for (const { index, input } of validItems) {
-      try {
-        await ensureCategoryBelongsToUser(prisma, userId, input.categoryId);
-      } catch (error) {
-        errors.push({
-          index,
-          message: error instanceof Error ? error.message : "Invalid expense",
-        });
-      }
-    }
+    errors.push(...categoryErrors);
     return {
       preview: true,
       created: 0,
@@ -409,23 +620,32 @@ export async function importExpensesForUser(
     };
   }
 
-  const displayCurrency = await getUserBaseCurrency(getExpenseDb(), userId);
   if (!parsed.continueOnError) {
-    const valuations: Awaited<ReturnType<typeof buildValuation>>[] = [];
-    for (const { input: item } of validItems)
-      valuations.push(
-        await buildValuation(item.amount, item.currency, item.date),
-      );
+    if (categoryErrors.length) throw new Error("Category not found");
+    const [valuations, displayCurrency] = await Promise.all([
+      resolveValuations(
+        userId,
+        validItems.map(({ input }) => input),
+      ),
+      getUserBaseCurrency(getExpenseDb(), userId),
+    ]);
     const createdExpenses = await prisma.$transaction(async (tx) => {
+      const tagIdsByName = await resolveTagIdMap(
+        tx,
+        userId,
+        validItems.flatMap(({ input }) => input.tags ?? []),
+      );
       const created = [];
       for (const [index, { input: item }] of validItems.entries()) {
-        const expense = await createExpenseWithClient(
-          tx,
-          userId,
-          createExpenseSchema.parse(item),
-          valuations[index],
+        created.push(
+          await insertExpense(
+            tx,
+            userId,
+            item,
+            valuations[index],
+            tagIdsByName,
+          ),
         );
-        created.push(expense);
       }
       return created;
     });
@@ -440,11 +660,42 @@ export async function importExpensesForUser(
     };
   }
 
+  errors.push(...categoryErrors);
+  const insertable = validItems.filter(({ input }) =>
+    ownedCategories.has(input.categoryId),
+  );
+  if (insertable.length === 0) {
+    return {
+      preview: false,
+      created: 0,
+      items: [],
+      errors: errors.sort((a, b) => a.index - b.index),
+    };
+  }
+  const [valuations, displayCurrency, tagIdsByName] = await Promise.all([
+    resolveValuations(
+      userId,
+      insertable.map(({ input }) => input),
+    ),
+    getUserBaseCurrency(prisma, userId),
+    resolveTagIdMap(
+      prisma,
+      userId,
+      insertable.flatMap(({ input }) => input.tags ?? []),
+    ),
+  ]);
+
   const createdExpenses = [];
-  for (const { index, input: item } of validItems) {
+  for (const [position, { index, input: item }] of insertable.entries()) {
     try {
-      const expense = await createExpenseForUser(userId, item);
-      createdExpenses.push(expense);
+      const expense = await insertExpense(
+        prisma,
+        userId,
+        item,
+        valuations[position],
+        tagIdsByName,
+      );
+      createdExpenses.push(present(expense, displayCurrency));
     } catch (error) {
       errors.push({
         index,

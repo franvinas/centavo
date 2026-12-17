@@ -54,9 +54,20 @@ describe("historical totals", () => {
       dailyAverage: 12000 / 90,
       pendingConversionCount: 1,
     });
+    // Display-currency rows are loaded without rate snapshots.
+    const period = { gte: params.from, lte: params.to };
     expect(prismaMock.expense.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { userId: "user-1", date: { gte: params.from, lte: params.to } },
+        where: { userId: "user-1", date: period, currency: "ARS" },
+      }),
+    );
+    expect(prismaMock.expense.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          userId: "user-1",
+          date: period,
+          currency: { not: "ARS" },
+        },
       }),
     );
   });

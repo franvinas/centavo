@@ -149,22 +149,18 @@ describe("Expense Service", () => {
 
   describe("deleteExpenseForUser", () => {
     it("deletes an owned expense", async () => {
-      prismaMock.expense.findFirst.mockResolvedValue({
-        id: "exp-1",
-        userId: "user-1",
-      } as never);
-
-      prismaMock.expense.delete.mockResolvedValue({ id: "exp-1" } as never);
+      prismaMock.expense.deleteMany.mockResolvedValue({ count: 1 } as never);
 
       const result = await deleteExpenseForUser("user-1", "exp-1");
       expect(result).toEqual({ success: true });
-      expect(prismaMock.expense.delete).toHaveBeenCalledWith({
-        where: { id: "exp-1" },
+      // Ownership is part of the delete itself, so another user's id is a no-op.
+      expect(prismaMock.expense.deleteMany).toHaveBeenCalledWith({
+        where: { id: "exp-1", userId: "user-1" },
       });
     });
 
     it("throws when expense not found", async () => {
-      prismaMock.expense.findFirst.mockResolvedValue(null);
+      prismaMock.expense.deleteMany.mockResolvedValue({ count: 0 } as never);
 
       await expect(
         deleteExpenseForUser("user-1", "nonexistent"),

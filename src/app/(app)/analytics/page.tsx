@@ -21,7 +21,6 @@ export default async function AnalyticsPage({
 }) {
   const user = await getCurrentUser();
   if (!user) redirect("/auth/signin");
-  const t = await getTranslations("analytics");
 
   const params = await searchParams;
   const period =
@@ -29,7 +28,10 @@ export default async function AnalyticsPage({
   const customFrom = typeof params.from === "string" ? params.from : undefined;
   const customTo = typeof params.to === "string" ? params.to : undefined;
 
-  const hasExpenses = await hasAnyExpenses(user.id);
+  const [t, hasExpenses] = await Promise.all([
+    getTranslations("analytics"),
+    hasAnyExpenses(user.id),
+  ]);
 
   if (!hasExpenses) {
     return (

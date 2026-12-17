@@ -29,9 +29,14 @@ export function flattenExpenseTags<T extends { tags?: Array<{ tag: TagRef }> }>(
   };
 }
 
-/** Prisma filter for "has any of these tags". Names must be normalized. */
-export function anyTagWhere(names: string[]) {
-  return { some: { tag: { name: { in: names } } } };
+/**
+ * Prisma filter for "has any of these tags". Names must be normalized. The
+ * owner scope lets Postgres use the (user_id, name) unique index.
+ */
+export function anyTagWhere(names: string[], userId?: string) {
+  return {
+    some: { tag: { ...(userId ? { userId } : {}), name: { in: names } } },
+  };
 }
 
 /** Find or create the user's tags by normalized name; returns their ids. */
@@ -78,6 +83,9 @@ export async function listTagsWithTotalsForUser(userId: string) {
       select: { baseCurrency: true },
     }),
     prisma.tag.findMany({
+      // Many links per tag: separate flat queries beat JSON-aggregating
+      // every linked expense inside Postgres.
+      relationLoadStrategy: "query",
       where: { userId },
       orderBy: { name: "asc" },
       select: {

@@ -13,6 +13,13 @@ import {
 } from "@/lib/services/tags";
 
 const expenseInclude = { category: true, tags: expenseTagsInclude } as const;
+const valuationSelect = {
+  amount: true,
+  currency: true,
+  usdAmount: true,
+  usdExchangeRate: true,
+  conversionRates: true,
+} as const;
 
 interface GetExpensesOptions {
   userId: string;
@@ -49,10 +56,18 @@ export async function getExpenses({
     };
   }
   if (categoryId) where.categoryId = categoryId;
-  if (tags?.length) where.tags = anyTagWhere(tags);
+  if (tags?.length) where.tags = anyTagWhere(tags, userId);
   if (search) where.description = { contains: search, mode: "insensitive" };
 
-  const [expenses, total, valuations, user] = await Promise.all([
+  // Filtered totals cover every matching row, not just this page. Rows in
+  // the display currency are summed in SQL (exact decimals), so only the
+  // foreign-currency rows, with their rate snapshots, are loaded to convert.
+  const userPromise = (async () =>
+    prisma.user.findUnique({
+      where: { id: userId },
+      select: { baseCurrency: true },
+    }))();
+  const [expenses, groups, user, foreign] = await Promise.all([
     prisma.expense.findMany({
       where,
       include: expenseInclude,
@@ -60,33 +75,43 @@ export async function getExpenses({
       skip: (page - 1) * limit,
       take: limit,
     }),
-    prisma.expense.count({ where }),
-    // Every matching row (not just this page) so filtered totals are exact.
-    prisma.expense.findMany({
+    prisma.expense.groupBy({
+      by: ["currency"],
       where,
-      select: {
-        amount: true,
-        currency: true,
-        usdAmount: true,
-        usdExchangeRate: true,
-        conversionRates: true,
-      },
+      _sum: { amount: true },
+      _count: { _all: true },
     }),
-    prisma.user.findUnique({
-      where: { id: userId },
-      select: { baseCurrency: true, timezone: true },
-    }),
+    userPromise,
+    userPromise.then((user) =>
+      prisma.expense.findMany({
+        where: { ...where, currency: { not: user?.baseCurrency ?? "USD" } },
+        select: valuationSelect,
+      }),
+    ),
   ]);
 
   const baseCurrency = user?.baseCurrency ?? "USD";
-  const sum = sumDisplayAmounts(valuations, baseCurrency);
+  const total = (groups ?? []).reduce(
+    (count, group) => count + group._count._all,
+    0,
+  );
+  const baseSum = (groups ?? []).find(
+    (group) => group.currency === baseCurrency,
+  )?._sum.amount;
+  const converted = sumDisplayAmounts(
+    (foreign ?? []).filter((expense) => expense.currency !== baseCurrency),
+    baseCurrency,
+  );
+  const cents =
+    Math.round(Number(baseSum ?? 0) * 100) + Math.round(converted.total * 100);
   return {
     expenses: expenses.map((expense) =>
       presentExpense(flattenExpenseTags(expense), baseCurrency),
     ),
     total,
-    totalAmount: sum.total,
-    pendingConversionCount: sum.pendingConversionCount,
+    totalAmount: cents / 100,
+    pendingConversionCount: converted.pendingConversionCount,
+    baseCurrency,
     page,
     totalPages: Math.ceil(total / limit),
   };
@@ -100,13 +125,23 @@ export async function getExpenseById(id: string, userId: string) {
   return expense ? flattenExpenseTags(expense) : null;
 }
 
+/**
+ * The dashboard's month-to-date summary. Pass the user's display currency
+ * and timezone when the caller already has them (saves a lookup); the
+ * function is request-memoized, so callers should pass the same arguments.
+ */
 export const getExpenseSummary = cache(async function getExpenseSummary(
   userId: string,
+  baseCurrencyHint?: string,
+  timezoneHint?: string | null,
 ) {
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { baseCurrency: true, timezone: true },
-  });
+  const user =
+    baseCurrencyHint === undefined || timezoneHint === undefined
+      ? await prisma.user.findUnique({
+          where: { id: userId },
+          select: { baseCurrency: true, timezone: true },
+        })
+      : { baseCurrency: baseCurrencyHint, timezone: timezoneHint };
   const baseCurrency = user?.baseCurrency ?? "USD";
   const now = todayInTimezone(user?.timezone ?? "UTC");
   const startOfMonth = new Date(
@@ -125,11 +160,13 @@ export const getExpenseSummary = cache(async function getExpenseSummary(
       include: expenseInclude,
       orderBy: [{ date: "desc" }, { createdAt: "desc" }],
     }),
+    // Only the total is shown for last month.
     prisma.expense.findMany({
       where: {
         userId,
         date: { gte: startOfLastMonth, lt: startOfMonth },
       },
+      select: valuationSelect,
     }),
   ]);
 

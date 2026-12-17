@@ -3,11 +3,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { expenseCommand } from "./expenses";
 import { tagCommand } from "./tags";
-import { createApiClient } from "../lib/api";
+import { ApiError, createApiClient } from "../lib/api";
 import { maybeConfirm } from "../lib/helpers";
 import type { CommandSpec, ParsedCommandInput } from "../lib/types";
 
-vi.mock("../lib/api", () => ({
+vi.mock("../lib/api", async (original) => ({
+  ...(await original<typeof import("../lib/api")>()),
   createApiClient: vi.fn(),
 }));
 
@@ -18,7 +19,7 @@ vi.mock("../lib/helpers", async (original) => ({
 
 const TAGS = [
   {
-    id: "tag-1",
+    id: "cmtag10000000000000000000",
     name: "japan-trip",
     expenseCount: 2,
     total: 120,
@@ -26,7 +27,7 @@ const TAGS = [
     pendingConversionCount: 0,
   },
   {
-    id: "tag-2",
+    id: "cmtag20000000000000000000",
     name: "work",
     expenseCount: 1,
     total: 9,
@@ -44,7 +45,7 @@ const EXPENSE = {
   date: "2026-12-01T00:00:00.000Z",
   notes: "keep me",
   category: { id: "cat-1", name: "Food" },
-  tags: [{ id: "tag-2", name: "work" }],
+  tags: [{ id: "cmtag20000000000000000000", name: "work" }],
 };
 
 const request = vi.fn();
@@ -111,7 +112,7 @@ describe("expense add tags", () => {
         amount: 12.5,
         description: "Coffee",
         category: "Food",
-        tag: ["tag-1", "#Reimbursable"],
+        tag: ["cmtag10000000000000000000", "#Reimbursable"],
         tags: "work, new one",
       },
     });
@@ -134,6 +135,103 @@ describe("expense add tags", () => {
   });
 });
 
+describe("expense add requests", () => {
+  const CATEGORY_ID = "cmcat00000000000000000001";
+
+  it("skips the tag list when every tag is a name", async () => {
+    routeRequests({ "POST /api/expenses": { expense: EXPENSE } });
+    await run(sub(expenseCommand, "add"), {
+      options: { amount: 1, description: "x", category: "Food", tag: ["Work"] },
+    });
+    expect(callsTo("GET", "/api/tags")).toHaveLength(0);
+    expect(callsTo("POST", "/api/expenses")[0][1].json.tags).toEqual(["work"]);
+  });
+
+  it("sends a category ID and explicit currency in a single request", async () => {
+    routeRequests({ "POST /api/expenses": { expense: EXPENSE } });
+    await run(sub(expenseCommand, "add"), {
+      options: {
+        amount: 1,
+        description: "x",
+        category: CATEGORY_ID,
+        currency: "EUR",
+      },
+    });
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(callsTo("POST", "/api/expenses")[0][1].json).toMatchObject({
+      categoryId: CATEGORY_ID,
+      currency: "EUR",
+    });
+  });
+
+  it("retries as a name when an ID-shaped category is not found", async () => {
+    const lookalike = "groceries2026andmorestuff";
+    let attempts = 0;
+    routeRequests({
+      "GET /api/categories": {
+        categories: [{ id: CATEGORY_ID, name: lookalike }],
+      },
+    });
+    const fallback = request.getMockImplementation()!;
+    request.mockImplementation(
+      async (
+        path: string,
+        init?: { method?: string; json?: { categoryId?: string } },
+      ) => {
+        if (init?.method === "POST" && path === "/api/expenses") {
+          attempts += 1;
+          if (init.json?.categoryId !== CATEGORY_ID) {
+            throw new ApiError("Category not found", 400, "BAD_REQUEST");
+          }
+          return { expense: EXPENSE };
+        }
+        return fallback(path, init);
+      },
+    );
+    await run(sub(expenseCommand, "add"), {
+      options: {
+        amount: 1,
+        description: "x",
+        category: lookalike,
+        currency: "USD",
+      },
+    });
+    expect(attempts).toBe(2);
+    expect(callsTo("POST", "/api/expenses")[1][1].json.categoryId).toBe(
+      CATEGORY_ID,
+    );
+  });
+});
+
+describe("expense list requests", () => {
+  it("takes the display currency from the response instead of /api/user", async () => {
+    routeRequests({
+      "GET /api/expenses": {
+        expenses: [EXPENSE],
+        total: 1,
+        page: 1,
+        totalPages: 1,
+        totalAmount: 12.5,
+        baseCurrency: "EUR",
+      },
+    });
+    await run(sub(expenseCommand, "list"), {});
+    expect(callsTo("GET", "/api/user")).toHaveLength(0);
+    expect(output()).toContain("€12.50");
+  });
+
+  it("rejects an unknown category even when it looks like an ID", async () => {
+    routeRequests({
+      "GET /api/expenses": { expenses: [], total: 0, page: 1, totalPages: 0 },
+    });
+    await expect(
+      run(sub(expenseCommand, "list"), {
+        options: { category: "cmnotmine0000000000000000" },
+      }),
+    ).rejects.toThrow("Category not found: cmnotmine0000000000000000");
+  });
+});
+
 describe("expense edit tags", () => {
   it("adds a tag to one expense without touching other fields", async () => {
     routeRequests({
@@ -145,7 +243,7 @@ describe("expense edit tags", () => {
       },
     });
     await run(sub(expenseCommand, "edit"), {
-      options: { "add-tag": ["tag-1"] },
+      options: { "add-tag": ["cmtag10000000000000000000"] },
       positionals: ["exp-1"],
     });
     expect(maybeConfirm).not.toHaveBeenCalled();
@@ -165,7 +263,7 @@ describe("expense edit tags", () => {
     });
     await run(sub(expenseCommand, "edit"), {
       options: {
-        tag: ["tag-2"],
+        tag: ["cmtag20000000000000000000"],
         "add-tag": ["japan-trip"],
         "remove-tag": ["work"],
         yes: true,
@@ -182,7 +280,10 @@ describe("expense edit tags", () => {
   it("replaces all tags of one expense with --tags", async () => {
     routeRequests({ "PUT /api/expenses/exp-1": { expense: EXPENSE } });
     await run(sub(expenseCommand, "edit"), {
-      options: { tags: "tag-1,reimbursable", "remove-tag": ["reimbursable"] },
+      options: {
+        tags: "cmtag10000000000000000000,reimbursable",
+        "remove-tag": ["reimbursable"],
+      },
       positionals: ["exp-1"],
     });
     expect(callsTo("PUT", "/api/expenses/exp-1")[0][1].json).toEqual({
@@ -240,7 +341,7 @@ describe("expense list/show tags", () => {
     const list = { expenses: [EXPENSE], total: 1, page: 1, totalPages: 1 };
     routeRequests({ "GET /api/expenses": list });
     await run(sub(expenseCommand, "list"), {
-      options: { tag: ["tag-1", "Work"], json: true },
+      options: { tag: ["cmtag10000000000000000000", "Work"], json: true },
     });
     const [[path]] = callsTo("GET", "/api/expenses");
     expect(new URL(path, "http://x").searchParams.get("tags")).toBe(
@@ -272,14 +373,16 @@ describe("tag command", () => {
   it("lists tags with counts and totals", async () => {
     routeRequests();
     await run(sub(tagCommand, "list"), {});
-    expect(output()).toMatch(/tag-1\s+japan-trip\s+2\s+\$120\.00/);
+    expect(output()).toMatch(
+      /cmtag10000000000000000000\s+japan-trip\s+2\s+\$120\.00/,
+    );
     expect(output()).toContain("(+1 pending)");
   });
 
   it("renames a tag found by name", async () => {
     routeRequests({
-      "PUT /api/tags/tag-1": {
-        tag: { id: "tag-1", name: "japan" },
+      "PUT /api/tags/cmtag10000000000000000000": {
+        tag: { id: "cmtag10000000000000000000", name: "japan" },
         merged: false,
       },
     });
@@ -287,7 +390,9 @@ describe("tag command", () => {
       options: { name: "japan" },
       positionals: ["Japan-Trip"],
     });
-    expect(callsTo("PUT", "/api/tags/tag-1")[0][1].json).toEqual({
+    expect(
+      callsTo("PUT", "/api/tags/cmtag10000000000000000000")[0][1].json,
+    ).toEqual({
       name: "japan",
     });
     expect(output()).toContain("Renamed tag japan-trip to japan.");
@@ -295,22 +400,28 @@ describe("tag command", () => {
 
   it("merges a tag into another", async () => {
     routeRequests({
-      "PUT /api/tags/tag-2": { tag: TAGS[0], merged: true },
+      "PUT /api/tags/cmtag20000000000000000000": { tag: TAGS[0], merged: true },
     });
     await run(sub(tagCommand, "merge"), {
-      options: { into: "tag-1", yes: true },
+      options: { into: "cmtag10000000000000000000", yes: true },
       positionals: ["work"],
     });
-    expect(callsTo("PUT", "/api/tags/tag-2")[0][1].json).toEqual({
+    expect(
+      callsTo("PUT", "/api/tags/cmtag20000000000000000000")[0][1].json,
+    ).toEqual({
       name: "japan-trip",
     });
   });
 
   it("deletes a tag after confirmation and fails on unknown tags", async () => {
-    routeRequests({ "DELETE /api/tags/tag-2": { success: true } });
+    routeRequests({
+      "DELETE /api/tags/cmtag20000000000000000000": { success: true },
+    });
     await run(sub(tagCommand, "delete"), { positionals: ["#work"] });
     expect(maybeConfirm).toHaveBeenCalled();
-    expect(callsTo("DELETE", "/api/tags/tag-2")).toHaveLength(1);
+    expect(
+      callsTo("DELETE", "/api/tags/cmtag20000000000000000000"),
+    ).toHaveLength(1);
 
     await expect(
       run(sub(tagCommand, "delete"), { positionals: ["nope"] }),

@@ -45,7 +45,7 @@ describe("POST /api/expenses/import", () => {
 
   it("supports dry-run validation", async () => {
     mockAuth("user-1");
-    prismaMock.category.findFirst.mockResolvedValue({ id: "cat-1" } as never);
+    prismaMock.category.findMany.mockResolvedValue([{ id: "cat-1" }] as never);
 
     const res = await POST(
       createRequest("/api/expenses/import", {
@@ -61,7 +61,7 @@ describe("POST /api/expenses/import", () => {
   });
   it("returns row errors while importing valid expenses", async () => {
     mockAuth("user-1");
-    prismaMock.category.findFirst.mockResolvedValue({ id: "cat-1" } as never);
+    prismaMock.category.findMany.mockResolvedValue([{ id: "cat-1" }] as never);
     prismaMock.expense.create.mockResolvedValue(createPrismaExpense() as never);
     const res = await POST(
       createRequest("/api/expenses/import", {

@@ -1,4 +1,5 @@
 import { loadConfig, resolveBaseUrl, saveConfig } from "./config";
+import { httpRequest } from "./http";
 
 export class ApiError extends Error {
   status: number;
@@ -16,7 +17,10 @@ export interface ApiClientOptions {
   auth?: boolean;
 }
 
-type RequestOptions = RequestInit & {
+type RequestOptions = {
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
   json?: unknown;
   auth?: boolean;
 };
@@ -38,7 +42,8 @@ export async function createApiClient(options: ApiClientOptions = {}) {
     },
     async request<T>(pathname: string, init: RequestOptions = {}): Promise<T> {
       const authRequired = init.auth ?? options.auth ?? true;
-      const headers = new Headers(init.headers);
+      // A plain object: constructing the global Headers loads undici (~30ms).
+      const headers: Record<string, string> = { ...init.headers };
 
       if (authRequired) {
         if (!token) {
@@ -48,20 +53,20 @@ export async function createApiClient(options: ApiClientOptions = {}) {
             "UNAUTHORIZED",
           );
         }
-        headers.set("Authorization", `Bearer ${token}`);
+        headers.authorization = `Bearer ${token}`;
       }
 
       if (init.json !== undefined) {
-        headers.set("Content-Type", "application/json");
+        headers["content-type"] = "application/json";
       }
 
-      const res = await fetch(new URL(pathname, baseUrl), {
-        ...init,
+      const res = await httpRequest(new URL(pathname, baseUrl), {
+        method: init.method,
         headers,
         body: init.json !== undefined ? JSON.stringify(init.json) : init.body,
       });
 
-      const text = await res.text();
+      const text = res.text;
       let body: unknown = null;
 
       if (text) {

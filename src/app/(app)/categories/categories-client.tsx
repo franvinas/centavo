@@ -127,7 +127,6 @@ export function CategoriesClient({ initialCategories }: CategoriesClientProps) {
     startReorder(async () => {
       try {
         await reorderCategories(next.map((category) => category.id));
-        router.refresh();
       } catch {
         setCategories(previous);
         setError(t("reorderError"));
@@ -169,7 +168,6 @@ export function CategoriesClient({ initialCategories }: CategoriesClientProps) {
           await createCategory({ name, color, icon });
         }
         setDialogOpen(false);
-        router.refresh();
       } catch {
         setError(t("saveError"));
       }
@@ -189,7 +187,6 @@ export function CategoriesClient({ initialCategories }: CategoriesClientProps) {
         await deleteCategory(deletingCategoryId);
         setDeleteDrawerOpen(false);
         setDeletingCategoryId(null);
-        router.refresh();
       } catch {
         setDeleteDrawerOpen(false);
         setDeletingCategoryId(null);

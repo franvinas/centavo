@@ -8,7 +8,7 @@ import { es } from "react-day-picker/locale";
 
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { Calendar } from "@/components/ui/calendar";
+import { LazyCalendar, preloadCalendar } from "@/components/ui/lazy-calendar";
 import {
   Popover,
   PopoverContent,
@@ -59,6 +59,8 @@ export function DatePicker({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button
+          onPointerEnter={preloadCalendar}
+          onFocus={preloadCalendar}
           variant="outline"
           aria-label={ariaLabel}
           className={cn(
@@ -76,7 +78,7 @@ export function DatePicker({
         align="start"
         collisionPadding={16}
       >
-        <Calendar
+        <LazyCalendar
           mode="single"
           selected={selected}
           onSelect={(day) => {

@@ -78,7 +78,8 @@ describe("TagManager", () => {
     await waitFor(() =>
       expect(renameTag).toHaveBeenCalledWith("t1", "japón 2026"),
     );
-    await waitFor(() => expect(refresh).toHaveBeenCalled());
+    // The action revalidates the page itself; no extra refresh round-trip.
+    expect(refresh).not.toHaveBeenCalled();
   });
 
   it("warns before merging into an existing tag", async () => {

@@ -1,7 +1,6 @@
 "use client";
 
 import { useRef, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
 import { Trash2 } from "lucide-react";
 import { useTranslations } from "next-intl";
 import type { Expense } from "@/types";
@@ -17,8 +16,9 @@ const SWIPE_THRESHOLD = 80;
 const MAX_SWIPE = 100;
 
 export function SwipeableExpenseCard({ expense }: SwipeableExpenseCardProps) {
-  const router = useRouter();
   const [isPending, startTransition] = useTransition();
+  // Hidden as soon as the delete is confirmed; restored if it fails.
+  const [removed, setRemoved] = useState(false);
   const [deleteDrawerOpen, setDeleteDrawerOpen] = useState(false);
   const [translateX, setTranslateX] = useState(0);
   const [isRevealed, setIsRevealed] = useState(false);
@@ -85,13 +85,15 @@ export function SwipeableExpenseCard({ expense }: SwipeableExpenseCardProps) {
 
   function handleDelete() {
     setError("");
+    setDeleteDrawerOpen(false);
+    setRemoved(true);
     startTransition(async () => {
       try {
+        // The action revalidates this page, which re-renders the list
+        // without the expense; no separate router.refresh() round-trip.
         await deleteExpense(expense.id);
-        setDeleteDrawerOpen(false);
-        router.refresh();
       } catch {
-        setDeleteDrawerOpen(false);
+        setRemoved(false);
         closeSwipe();
         setError(t("deleteError"));
       }
@@ -107,6 +109,8 @@ export function SwipeableExpenseCard({ expense }: SwipeableExpenseCardProps) {
     // If revealed, close on tap instead of navigating
     if (isRevealed) closeSwipe();
   }
+
+  if (removed) return null;
 
   return (
     <>

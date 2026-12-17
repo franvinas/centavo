@@ -20,6 +20,14 @@ function createRequest(
   return new NextRequest(new URL(url, "http://localhost:3000"), init);
 }
 
+// groupBy's overloads defeat the deep mock's typing.
+const mockGroupBy = (value: unknown) =>
+  (
+    prismaMock.expense.groupBy as unknown as {
+      mockResolvedValue: (value: unknown) => void;
+    }
+  ).mockResolvedValue(value);
+
 beforeEach(() => {
   resetPrismaMock();
 });
@@ -35,7 +43,9 @@ describe("GET /api/expenses", () => {
     mockAuth();
     const expenses = [createPrismaExpense()];
     prismaMock.expense.findMany.mockResolvedValue(expenses as never);
-    prismaMock.expense.count.mockResolvedValue(1 as never);
+    mockGroupBy([
+      { currency: "USD", _sum: { amount: 0 }, _count: { _all: 1 } },
+    ] as never);
 
     const res = await GET(createRequest("/api/expenses"));
     const body = await res.json();
@@ -49,7 +59,9 @@ describe("GET /api/expenses", () => {
   it("applies query filters", async () => {
     mockAuth();
     prismaMock.expense.findMany.mockResolvedValue([] as never);
-    prismaMock.expense.count.mockResolvedValue(0 as never);
+    mockGroupBy([
+      { currency: "USD", _sum: { amount: 0 }, _count: { _all: 0 } },
+    ] as never);
 
     await GET(
       createRequest(
@@ -70,7 +82,9 @@ describe("GET /api/expenses", () => {
   it("filters by any of the given tags and returns the filtered total", async () => {
     mockAuth();
     prismaMock.expense.findMany.mockResolvedValue([] as never);
-    prismaMock.expense.count.mockResolvedValue(0 as never);
+    mockGroupBy([
+      { currency: "USD", _sum: { amount: 0 }, _count: { _all: 0 } },
+    ] as never);
 
     const res = await GET(
       createRequest("/api/expenses?tags=Trip,%23work&tag=home&tag=trip"),
@@ -80,7 +94,14 @@ describe("GET /api/expenses", () => {
     expect(prismaMock.expense.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
-          tags: { some: { tag: { name: { in: ["trip", "work", "home"] } } } },
+          tags: {
+            some: {
+              tag: {
+                name: { in: ["trip", "work", "home"] },
+                userId: "user-1",
+              },
+            },
+          },
         }),
       }),
     );
@@ -90,7 +111,9 @@ describe("GET /api/expenses", () => {
   it("handles pagination params", async () => {
     mockAuth();
     prismaMock.expense.findMany.mockResolvedValue([] as never);
-    prismaMock.expense.count.mockResolvedValue(50 as never);
+    mockGroupBy([
+      { currency: "USD", _sum: { amount: 0 }, _count: { _all: 50 } },
+    ] as never);
 
     const res = await GET(createRequest("/api/expenses?page=2&limit=10"));
     const body = await res.json();

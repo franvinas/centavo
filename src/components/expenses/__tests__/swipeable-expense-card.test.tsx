@@ -94,25 +94,33 @@ async function swipeAndConfirmDelete() {
 }
 
 describe("SwipeableExpenseCard", () => {
-  it("deletes the expense and refreshes on success", async () => {
+  it("hides the card right away and deletes without an extra refresh", async () => {
     mockDeleteExpense.mockResolvedValueOnce(undefined);
     const { container } = await swipeAndConfirmDelete();
 
     expect(mockDeleteExpense).toHaveBeenCalledWith("exp-1");
-    await waitFor(() => expect(mockRouter.refresh).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(container.querySelector('[style*="translateX"]')).toBeNull(),
+    );
+    // The server action revalidates the page; a refresh would re-render twice.
+    expect(mockRouter.refresh).not.toHaveBeenCalled();
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
   it("snaps the card back and shows an inline error when delete fails", async () => {
     mockDeleteExpense.mockRejectedValueOnce(new Error("private details"));
-    const { container, baseElement, card } = await swipeAndConfirmDelete();
+    const { container, baseElement } = await swipeAndConfirmDelete();
 
     await waitFor(() =>
       expect(container.querySelector('[role="alert"]')).toHaveTextContent(
         "Unable to delete the expense. Try again.",
       ),
     );
-    expect(card.style.transform).toBe("translateX(0px)");
+    // The optimistically hidden card comes back, snapped closed.
+    expect(
+      container.querySelector<HTMLElement>('[style*="translateX"]')!.style
+        .transform,
+    ).toBe("translateX(0px)");
     expect(mockRouter.refresh).not.toHaveBeenCalled();
     expect(document.body).not.toHaveTextContent("private details");
     await waitFor(() =>

@@ -15,13 +15,12 @@ export default async function ExpenseDetailPage({
   if (!user) redirect("/auth/signin");
 
   const { id } = await params;
-  const expense = await getExpenseById(id, user.id);
-  if (!expense) notFound();
-
-  const [categories, tagNames] = await Promise.all([
+  const [expense, categories, tagNames] = await Promise.all([
+    getExpenseById(id, user.id),
     getCategories(user.id),
     getTagNames(user.id),
   ]);
+  if (!expense) notFound();
   const mapped: Category[] = categories.map((c) => ({
     id: c.id,
     name: c.name,
