@@ -6,6 +6,7 @@ import { authCommand } from "./commands/auth";
 import { setupCommand } from "./commands/setup";
 import { expenseCommand } from "./commands/expenses";
 import { categoryCommand } from "./commands/categories";
+import { tagCommand } from "./commands/tags";
 import { dashboardCommand } from "./commands/dashboard";
 import { analyticsCommand } from "./commands/analytics";
 import { settingsCommand } from "./commands/settings";
@@ -32,12 +33,14 @@ function extractGlobalOptions(argv: string[]) {
 
 const rootCommand: CommandSpec = {
   name: "centavo",
-  summary: "Centavo CLI for expenses, categories, analytics, and settings.",
+  summary:
+    "Centavo CLI for expenses, categories, tags, analytics, and settings.",
   usage: [
     "centavo auth login",
     "centavo expense add --amount <amount> --description <text> --category <category>",
     "centavo expense edit --search <text> --set notes=updated --preview",
     "centavo category list",
+    "centavo tag list",
     "centavo dashboard",
     "centavo analytics summary",
     "centavo settings show",
@@ -53,6 +56,8 @@ const rootCommand: CommandSpec = {
   examples: [
     "centavo auth login",
     "centavo expense add --amount 12.50 --description Coffee --category Food",
+    "centavo expense edit exp_123 --add-tag reimbursable",
+    "centavo expense list --tag japan-trip",
     "centavo expense delete --search test --preview",
     "centavo settings set --base-currency ARS --locale es",
   ],
@@ -61,6 +66,7 @@ const rootCommand: CommandSpec = {
     setupCommand,
     expenseCommand,
     categoryCommand,
+    tagCommand,
     dashboardCommand,
     analyticsCommand,
     settingsCommand,
