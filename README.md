@@ -84,6 +84,18 @@ centavo auth whoami
 centavo expense list
 ```
 
+Tag expenses and filter by tag (tags accept an ID or a name):
+
+```bash
+centavo expense add --amount 80 --description Hotel --category Travel --tag japan-trip
+centavo expense edit <expense-id> --add-tag reimbursable   # keeps other tags
+centavo expense edit <expense-id> --remove-tag reimbursable
+centavo expense list --tag japan-trip
+centavo tag list
+```
+
+Run `centavo <command> --help` for every option.
+
 Use `npx` if you do not want a global install:
 
 ```bash

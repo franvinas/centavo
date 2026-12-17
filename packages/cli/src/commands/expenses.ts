@@ -3,6 +3,7 @@ import { createApiClient } from "../lib/api";
 import { parseCsv, stringifyCsv } from "../lib/csv";
 import {
   buildSelectorPayload,
+  createTagResolver,
   formatMoney,
   getBooleanOption,
   getCurrentUser,
@@ -13,6 +14,7 @@ import {
   readInputFile,
   resolveCategoryId,
   resolveOptionalCategoryId,
+  resolveSelectorTags,
 } from "../lib/helpers";
 import { printJson, printKeyValue, printTable } from "../lib/output";
 import type { CommandSpec, ParsedCommandInput } from "../lib/types";
@@ -39,7 +41,8 @@ interface ExpenseRecord {
 
 const tagFilterOption = {
   name: "tag",
-  description: "Filter by tag (repeatable; matches any).",
+  description:
+    "Filter by tag ID or name (repeatable or comma-separated; matches any).",
   type: "string",
   placeholder: "tag",
   multiple: true,
@@ -140,12 +143,35 @@ function printExpenses(expenses: ExpenseRecord[]) {
   );
 }
 
-async function buildEditPayload(
+type EditPlan =
+  | {
+      mode: "bulk";
+      payload: {
+        selectors: Record<string, unknown>;
+        data: Record<string, unknown>;
+      };
+    }
+  | { mode: "replace"; id: string; body: Record<string, unknown> };
+
+function uniqueTags(tags: string[]) {
+  return [...new Set(tags)];
+}
+
+async function buildEditPlan(
   input: ParsedCommandInput,
   baseUrl: string | undefined,
-) {
-  const ids = input.positionals[0] ? [input.positionals[0]] : undefined;
+): Promise<EditPlan> {
+  const id = input.positionals[0];
+  const ids = id ? [id] : undefined;
   const data: Record<string, unknown> = {};
+  const resolveTags = createTagResolver(baseUrl);
+  let replaceTags: string[] | undefined;
+
+  if (id && getStringArrayOption(input.options, "tag").length) {
+    throw new Error(
+      "--tag selects expenses in batch mode. To tag this expense, use --add-tag <tag> (keeps its other tags) or --tags <list> (replaces them).",
+    );
+  }
 
   for (const key of [
     "amount",
@@ -167,7 +193,10 @@ async function buildEditPayload(
   }
 
   for (const setValue of getStringArrayOption(input.options, "set")) {
-    const [field, rawValue] = setValue.split("=", 2);
+    const separator = setValue.indexOf("=");
+    const field = separator === -1 ? "" : setValue.slice(0, separator);
+    const rawValue =
+      separator === -1 ? undefined : setValue.slice(separator + 1);
     if (!field || rawValue === undefined) {
       throw new Error(`Invalid --set value: ${setValue}`);
     }
@@ -178,6 +207,8 @@ async function buildEditPayload(
       data.amount = Number(rawValue);
     } else if (field === "clear-notes") {
       data.clearNotes = rawValue === "true";
+    } else if (field === "tags") {
+      replaceTags = await resolveTags([rawValue]);
     } else {
       data[field] = rawValue;
     }
@@ -187,21 +218,56 @@ async function buildEditPayload(
     data.clearNotes = true;
   }
 
-  const addTags = getStringArrayOption(input.options, "add-tag");
-  const removeTags = getStringArrayOption(input.options, "remove-tag");
+  const tagsOption = getStringOption(input.options, "tags");
+  if (tagsOption !== undefined) {
+    replaceTags = await resolveTags([tagsOption]);
+  }
+  if (getBooleanOption(input.options, "clear-tags")) {
+    if (replaceTags?.length) {
+      throw new Error("Cannot use --clear-tags together with --tags.");
+    }
+    replaceTags = [];
+  }
+
+  const addTags = await resolveTags(
+    getStringArrayOption(input.options, "add-tag"),
+  );
+  const removeTags = await resolveTags(
+    getStringArrayOption(input.options, "remove-tag"),
+  );
+
+  if (replaceTags !== undefined) {
+    // The bulk endpoint only adds/removes tags; replacing the whole set is a
+    // single-expense update.
+    if (!id) {
+      throw new Error(
+        "--tags, --clear-tags and --set tags=... replace the tags of one expense. In batch mode use --add-tag / --remove-tag.",
+      );
+    }
+
+    const body: Record<string, unknown> = { ...data };
+    delete body.clearNotes;
+    if (data.clearNotes) body.notes = "";
+    body.tags = uniqueTags([
+      ...replaceTags.filter((tag) => !removeTags.includes(tag)),
+      ...addTags,
+    ]);
+    return { mode: "replace", id, body };
+  }
+
   if (addTags.length) data.addTags = addTags;
   if (removeTags.length) data.removeTags = removeTags;
 
+  const selectors = await resolveSelectorTags(
+    buildSelectorPayload(input.options, ids ? { ids } : {}),
+    baseUrl,
+    resolveTags,
+  );
   if (!ids?.length && categoryValue) {
-    const selectors = buildSelectorPayload(input.options);
     selectors.categoryId = await resolveCategoryId(categoryValue, baseUrl);
-    return { selectors, data };
   }
 
-  return {
-    selectors: buildSelectorPayload(input.options, ids ? { ids } : {}),
-    data,
-  };
+  return { mode: "bulk", payload: { selectors, data } };
 }
 
 const addCommand: CommandSpec = {
@@ -249,10 +315,17 @@ const addCommand: CommandSpec = {
     },
     {
       name: "tag",
-      description: "Tag the expense (repeatable).",
+      description:
+        "Tag ID or name (repeatable or comma-separated). New names create tags.",
       type: "string",
       placeholder: "tag",
       multiple: true,
+    },
+    {
+      name: "tags",
+      description: "Comma-separated tag IDs or names (same as --tag).",
+      type: "string",
+      placeholder: "a,b",
     },
     {
       name: "json",
@@ -263,6 +336,7 @@ const addCommand: CommandSpec = {
   examples: [
     "centavo expense add --amount 12.50 --description Coffee --category Food",
     "centavo expense add --amount 80 --description Hotel --category Travel --tag japan-trip --tag reimbursable",
+    "centavo expense add --amount 9 --description Taxi --category Transport --tags work,reimbursable",
   ],
   run: async (context, input) => {
     const amount = getNumberOption(input.options, "amount");
@@ -272,6 +346,11 @@ const addCommand: CommandSpec = {
     if (amount === undefined || !description || !categoryValue) {
       throw new Error("--amount, --description, and --category are required.");
     }
+
+    const tagValues = getStringArrayOption(input.options, "tag");
+    const tagsOption = getStringOption(input.options, "tags");
+    if (tagsOption) tagValues.push(tagsOption);
+    const tags = await createTagResolver(context.baseUrl)(tagValues);
 
     const currentUser = await getCurrentUser(context.baseUrl);
     const api = await createApiClient({ baseUrl: context.baseUrl });
@@ -290,7 +369,7 @@ const addCommand: CommandSpec = {
             getStringOption(input.options, "date") ??
             new Date().toISOString().slice(0, 10),
           notes: getStringOption(input.options, "notes"),
-          tags: getStringArrayOption(input.options, "tag"),
+          tags,
         },
       },
     );
@@ -300,7 +379,12 @@ const addCommand: CommandSpec = {
       return 0;
     }
 
-    process.stdout.write(`Created expense ${response.expense.id}.\n`);
+    const created = tagNames(response.expense);
+    process.stdout.write(
+      `Created expense ${response.expense.id}.${
+        created.length ? ` Tags: ${created.join(", ")}.` : ""
+      }\n`,
+    );
     return 0;
   },
 };
@@ -309,7 +393,7 @@ const listCommand: CommandSpec = {
   name: "list",
   summary: "List expenses.",
   usage: [
-    "centavo expense list [--search <text>] [--from <date>] [--to <date>]",
+    "centavo expense list [--search <text>] [--from <date>] [--to <date>] [--tag <tag>]",
   ],
   options: [
     {
@@ -355,6 +439,10 @@ const listCommand: CommandSpec = {
       type: "boolean",
     },
   ],
+  examples: [
+    "centavo expense list --tag japan-trip",
+    "centavo expense list --tag work --tag reimbursable --from 2026-01-01 --json",
+  ],
   run: async (context, input) => {
     const categoryId = await resolveOptionalCategoryId(
       getStringOption(input.options, "category"),
@@ -368,7 +456,9 @@ const listCommand: CommandSpec = {
       if (value) search.set(key, value);
     }
     if (categoryId) search.set("categoryId", categoryId);
-    const tags = getStringArrayOption(input.options, "tag");
+    const tags = await createTagResolver(context.baseUrl)(
+      getStringArrayOption(input.options, "tag"),
+    );
     if (tags.length) search.set("tags", tags.join(","));
     const page = getNumberOption(input.options, "page");
     const limit = getNumberOption(input.options, "limit");
@@ -461,7 +551,10 @@ const editCommand: CommandSpec = {
   summary: "Edit one expense or many matching expenses.",
   usage: [
     "centavo expense edit <expense-id> [--amount <amount>] [--description <text>]",
+    "centavo expense edit <expense-id> --add-tag <tag> [--remove-tag <tag>]",
+    "centavo expense edit <expense-id> --tags <tag1,tag2> | --clear-tags",
     "centavo expense edit --search <text> --set notes=updated [--preview]",
+    "centavo expense edit --tag <tag> --add-tag <tag> [--preview]",
   ],
   options: [
     {
@@ -545,17 +638,31 @@ const editCommand: CommandSpec = {
     tagFilterOption,
     {
       name: "add-tag",
-      description: "Add a tag to matched expenses (repeatable).",
+      description:
+        "Add a tag ID or name, keeping existing tags (repeatable or comma-separated).",
       type: "string",
       placeholder: "tag",
       multiple: true,
     },
     {
       name: "remove-tag",
-      description: "Remove a tag from matched expenses (repeatable).",
+      description:
+        "Remove a tag ID or name, keeping the others (repeatable or comma-separated).",
       type: "string",
       placeholder: "tag",
       multiple: true,
+    },
+    {
+      name: "tags",
+      description:
+        "Replace all tags of a single target with this comma-separated list.",
+      type: "string",
+      placeholder: "a,b",
+    },
+    {
+      name: "clear-tags",
+      description: "Remove every tag from a single target.",
+      type: "boolean",
     },
     {
       name: "set",
@@ -584,20 +691,72 @@ const editCommand: CommandSpec = {
   examples: [
     "centavo expense edit exp_123 --amount 14.50",
     "centavo expense edit --search Uber --set notes='work trip' --preview",
+    "centavo expense edit exp_123 --add-tag reimbursable",
+    "centavo expense edit exp_123 --add-tag work --remove-tag personal",
+    "centavo expense edit exp_123 --tags japan-trip,reimbursable",
     "centavo expense edit --search Hotel --from 2026-03-01 --add-tag japan-trip",
+    "centavo expense edit --tag old-trip --add-tag japan-trip --remove-tag old-trip --yes",
   ],
   notes: [
     "In batch mode, --category selects matching expenses. Use --set category=<value> to change the category.",
+    "--add-tag / --remove-tag only touch the named tags; notes, category and other tags are kept.",
+    "--tag selects expenses (batch mode). --tags, --clear-tags and --set tags=a,b replace all tags of one expense.",
+    "Tags accept an ID or a name; names are case-insensitive and a leading # is ignored.",
   ],
   run: async (context, input) => {
-    const payload = await buildEditPayload(input, context.baseUrl);
-    if (Object.keys(payload.data).length === 0) {
-      throw new Error("Provide at least one update field.");
-    }
-
+    const plan = await buildEditPlan(input, context.baseUrl);
     const preview = getBooleanOption(input.options, "preview");
     const yes = getBooleanOption(input.options, "yes");
     const json = getBooleanOption(input.options, "json");
+
+    if (plan.mode === "replace") {
+      const api = await createApiClient({ baseUrl: context.baseUrl });
+      if (preview) {
+        const current = await api.request<{ expense: ExpenseRecord }>(
+          `/api/expenses/${plan.id}`,
+        );
+        if (json) {
+          printJson({
+            preview: true,
+            matched: 1,
+            changes: plan.body,
+            items: [current.expense],
+          });
+        } else {
+          process.stdout.write(
+            `Matched 1 expense(s). Tags: ${
+              tagNames(current.expense).join(", ") || "(none)"
+            } -> ${(plan.body.tags as string[]).join(", ") || "(none)"}\n`,
+          );
+        }
+        return 0;
+      }
+
+      const response = await api.request<{ expense: ExpenseRecord }>(
+        `/api/expenses/${plan.id}`,
+        { method: "PUT", json: plan.body },
+      );
+      if (json) {
+        printJson({
+          preview: false,
+          matched: 1,
+          changed: 1,
+          items: [response.expense],
+        });
+        return 0;
+      }
+      process.stdout.write(
+        `Updated 1 expense(s). Tags: ${
+          tagNames(response.expense).join(", ") || "(none)"
+        }\n`,
+      );
+      return 0;
+    }
+
+    const { payload } = plan;
+    if (Object.keys(payload.data).length === 0) {
+      throw new Error("Provide at least one update field.");
+    }
 
     if (!preview && !yes && !input.positionals[0]) {
       const confirmed = await previewAndConfirm(
@@ -627,10 +786,18 @@ const editCommand: CommandSpec = {
       return 0;
     }
 
+    const items = (response.items as ExpenseRecord[] | undefined) ?? [];
+    const touchesTags = Boolean(
+      payload.data.addTags || payload.data.removeTags,
+    );
     process.stdout.write(
       preview
         ? `Matched ${String(response.matched ?? 0)} expense(s).\n`
-        : `Updated ${String(response.changed ?? 0)} expense(s).\n`,
+        : `Updated ${String(response.changed ?? 0)} expense(s).${
+            touchesTags && items.length === 1
+              ? ` Tags: ${tagNames(items[0]).join(", ") || "(none)"}`
+              : ""
+          }\n`,
     );
     return 0;
   },
@@ -709,7 +876,10 @@ const deleteCommand: CommandSpec = {
   ],
   run: async (context, input) => {
     const ids = input.positionals[0] ? [input.positionals[0]] : undefined;
-    const selectors = buildSelectorPayload(input.options, ids ? { ids } : {});
+    const selectors = await resolveSelectorTags(
+      buildSelectorPayload(input.options, ids ? { ids } : {}),
+      context.baseUrl,
+    );
     const categoryValue = getStringOption(input.options, "category");
     if (categoryValue) {
       selectors.categoryId = await resolveCategoryId(
@@ -816,7 +986,10 @@ const exportCommand: CommandSpec = {
   ],
   run: async (context, input) => {
     const format = getStringOption(input.options, "format") ?? "json";
-    const selectors = buildSelectorPayload(input.options);
+    const selectors = await resolveSelectorTags(
+      buildSelectorPayload(input.options),
+      context.baseUrl,
+    );
     const categoryValue = getStringOption(input.options, "category");
     if (categoryValue) {
       selectors.categoryId = await resolveCategoryId(
@@ -1015,7 +1188,8 @@ const importCommand: CommandSpec = {
     );
     const errors =
       (response.errors as
-        Array<{ index: number; message: string }> | undefined) ?? [];
+        | Array<{ index: number; message: string }>
+        | undefined) ?? [];
     if (errors.length > 0) {
       process.stdout.write(`Errors: ${errors.length}\n`);
       for (const error of errors) {

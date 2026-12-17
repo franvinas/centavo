@@ -10,6 +10,16 @@ interface CategoryRecord {
   _count?: { expenses: number };
 }
 
+export interface TagRecord {
+  id: string;
+  name: string;
+  createdAt?: string;
+  expenseCount?: number;
+  total?: number;
+  currency?: string;
+  pendingConversionCount?: number;
+}
+
 export interface UserRecord {
   id: string;
   email: string;
@@ -119,6 +129,68 @@ export async function resolveOptionalCategoryId(
   return resolveCategoryId(value, baseUrl);
 }
 
+/** Mirror of the server's normalization: trim, drop "#", collapse, lowercase. */
+export function normalizeTagName(value: string) {
+  return value
+    .trim()
+    .replace(/^#+/, "")
+    .trim()
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+}
+
+/** Split repeatable and comma-separated tag values ("a,b" or "a; b"). */
+export function splitTagValues(values: string[]) {
+  return values
+    .flatMap((value) => value.split(/[,;]/))
+    .map((value) => value.trim())
+    .filter((value) => value && value !== "#");
+}
+
+export async function listTags(baseUrl?: string) {
+  const api = await createApiClient({ baseUrl });
+  const response = await api.request<{ tags: TagRecord[] }>("/api/tags");
+  return response.tags;
+}
+
+/**
+ * Turns tag IDs or names into tag names, which is what the API takes. Values
+ * matching an existing tag ID become that tag's name; anything else is
+ * treated as a name (new names are created on write). The tag list is
+ * fetched at most once per resolver, and only if there is something to map.
+ */
+export function createTagResolver(baseUrl?: string) {
+  let byId: Promise<Map<string, string>> | undefined;
+
+  return async function resolveNames(values: string[]) {
+    const items = splitTagValues(values);
+    if (items.length === 0) return [];
+
+    byId ??= listTags(baseUrl).then(
+      (tags) => new Map(tags.map((tag) => [tag.id, tag.name])),
+    );
+    const map = await byId;
+    const names = items.map((item) => map.get(item) ?? normalizeTagName(item));
+    return [...new Set(names)];
+  };
+}
+
+export async function resolveTagNames(values: string[], baseUrl?: string) {
+  return createTagResolver(baseUrl)(values);
+}
+
+/** Resolve one existing tag by ID or exact (normalized) name. */
+export async function resolveTag(value: string, baseUrl?: string) {
+  const tags = await listTags(baseUrl);
+  const exactId = tags.find((tag) => tag.id === value);
+  if (exactId) return exactId;
+
+  const normalized = normalizeTagName(value);
+  const exactName = tags.find((tag) => tag.name === normalized);
+  if (!exactName) throw new Error(`Tag not found: ${value}`);
+  return exactName;
+}
+
 export function readIdsOption(options: Record<string, unknown>) {
   const ids = getStringOption(options, "ids");
   return ids
@@ -142,10 +214,25 @@ export function buildSelectorPayload(
     if (value) selectors[key] = value;
   }
 
-  // Repeatable --tag; matches expenses carrying any of them.
-  const tags = getStringArrayOption(options, "tag");
+  // Repeatable --tag; matches expenses carrying any of them. Tag IDs are
+  // turned into names by resolveSelectorTags() before the request.
+  const tags = splitTagValues(getStringArrayOption(options, "tag"));
   if (tags.length) selectors.tags = tags;
 
+  return selectors;
+}
+
+/** Replace tag IDs in a selector payload with tag names. */
+export async function resolveSelectorTags(
+  selectors: Record<string, unknown>,
+  baseUrl?: string,
+  resolveNames: (values: string[]) => Promise<string[]> = createTagResolver(
+    baseUrl,
+  ),
+) {
+  if (Array.isArray(selectors.tags) && selectors.tags.length > 0) {
+    selectors.tags = await resolveNames(selectors.tags as string[]);
+  }
   return selectors;
 }
 

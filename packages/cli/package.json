@@ -1,7 +1,7 @@
 {
   "name": "centavo-cli",
-  "version": "0.1.0",
-  "description": "Centavo CLI for expenses, categories, analytics, and settings.",
+  "version": "0.2.0",
+  "description": "Centavo CLI for expenses, categories, tags, analytics, and settings.",
   "license": "MIT",
   "bin": {
     "centavo": "dist/index.js"

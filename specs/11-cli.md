@@ -185,6 +185,11 @@ centavo category edit <category-id>
 centavo category delete <category-id>
 centavo category reassign
 
+centavo tag list
+centavo tag edit <tag>
+centavo tag merge <tag> --into <tag>
+centavo tag delete <tag>
+
 centavo dashboard
 
 centavo analytics summary
@@ -255,12 +260,14 @@ Flags:
 - `--category <name-or-id>`
 - `--date <YYYY-MM-DD>`
 - `--notes <text>`
+- `--tag <id-or-name>` (repeatable or comma-separated) / `--tags <a,b>`
 
 Behavior:
 
 - `currency` defaults to the user's base currency
 - `date` defaults to the user's current date based on timezone
 - category can be resolved by exact ID or exact name
+- tags can be given by ID or name; unknown names create new tags
 
 ### `expense list`
 
@@ -270,6 +277,7 @@ Flags:
 - `--category <name-or-id>`
 - `--from <YYYY-MM-DD>`
 - `--to <YYYY-MM-DD>`
+- `--tag <id-or-name>` (repeatable; matches expenses with any of them)
 - `--page <n>`
 - `--limit <n>`
 - `--json`
@@ -280,12 +288,14 @@ Default output should be a compact table with:
 - date
 - description
 - category
+- tags
 - amount
 - base amount
 
 ### `expense show`
 
-Shows one expense in expanded form.
+Shows one expense in expanded form, including its tags. `--json` returns the
+API record, with `tags: [{ id, name }]`.
 
 ### `expense edit`
 
@@ -303,11 +313,21 @@ Batch target:
 centavo expense edit --search Uber --from 2026-03-01 --set notes="work trip" --preview
 ```
 
+Tags:
+
+```bash
+centavo expense edit exp_123 --add-tag reimbursable            # keep other tags
+centavo expense edit exp_123 --add-tag work --remove-tag personal
+centavo expense edit exp_123 --tags japan-trip,reimbursable    # replace all tags
+centavo expense edit --tag old-trip --add-tag japan-trip --yes # batch, by tag
+```
+
 Selectors:
 
 - `--ids <id1,id2,id3>`
 - `--search <text>`
 - `--category <name-or-id>`
+- `--tag <id-or-name>` (repeatable; any of them)
 - `--from <YYYY-MM-DD>`
 - `--to <YYYY-MM-DD>`
 - `--before <YYYY-MM-DD>`
@@ -322,6 +342,10 @@ Update flags:
 - `--date <YYYY-MM-DD>`
 - `--notes <text>`
 - `--clear-notes`
+- `--add-tag <id-or-name>` / `--remove-tag <id-or-name>` (repeatable; only the
+  named tags change, so notes, category and other tags are kept)
+- `--tags <a,b>`, `--set tags=a,b`, `--clear-tags`: replace every tag of a
+  single expense (not available in batch mode)
 - repeated `--set <field=value>` for scripting
 
 Safety flags:
@@ -447,6 +471,39 @@ centavo category reassign --from Transport --to Commute --yes
 ```
 
 This command exists because category deletion is blocked when expenses still reference the category.
+
+### `tag`
+
+Tags are created implicitly the first time an expense uses them
+(`expense add --tag`, `expense edit --add-tag`); there is no `tag add`. Every
+`<tag>` argument accepts a tag ID or its exact name (case-insensitive, a
+leading `#` ignored).
+
+#### `tag list`
+
+Shows ID, name, expense count and total in the base currency (pending
+conversions noted). `--json` returns the API records.
+
+#### `tag edit`
+
+```bash
+centavo tag edit japan --name japan-trip
+```
+
+Renames a tag. Renaming onto an existing tag merges the two.
+
+#### `tag merge`
+
+```bash
+centavo tag merge japon --into japan-trip --yes
+```
+
+Moves the source tag's expenses to the target tag and deletes the source.
+
+#### `tag delete`
+
+Deletes a tag after confirmation (`--yes` skips it). Expenses are kept and
+only lose the label.
 
 ### `dashboard`
 
