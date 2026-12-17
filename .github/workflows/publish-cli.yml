@@ -1,0 +1,65 @@
+name: Publish CLI
+
+# Publishes centavo-cli to npm when a GitHub Release tagged `cli-v<version>`
+# is published. Auth uses npm Trusted Publishing (OIDC): no NPM_TOKEN secret.
+# The package must list this repo and `publish-cli.yml` as its trusted
+# publisher on npmjs.com.
+
+on:
+  release:
+    types: [published]
+
+concurrency:
+  group: publish-cli
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: startsWith(github.event.release.tag_name, 'cli-v')
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write # npm Trusted Publishing and provenance
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.release.tag_name }}
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: "pnpm"
+          registry-url: "https://registry.npmjs.org"
+
+      # Trusted Publishing needs npm 11.5.1 or newer.
+      - run: npm install -g npm@^11.5.1
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Check the tag matches the package version
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version="$(node -p "require('./packages/cli/package.json').version")"
+          if [ "$TAG" != "cli-v$version" ]; then
+            echo "::error::Tag $TAG does not match packages/cli/package.json version $version (expected cli-v$version)."
+            exit 1
+          fi
+          if npm view "centavo-cli@$version" version >/dev/null 2>&1; then
+            echo "::error::centavo-cli@$version is already on npm. Bump the version first."
+            exit 1
+          fi
+
+      - name: Test the CLI
+        run: pnpm exec vitest run packages/cli
+
+      - name: Build the CLI
+        run: pnpm cli:build
+
+      - name: Publish to npm
+        working-directory: packages/cli
+        run: npm publish --provenance --access public
