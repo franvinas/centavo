@@ -17,7 +17,7 @@ Multi-user expense tracker with multi-currency support. Track spending across cu
 
 ### Prerequisites
 
-- Node.js 20+
+- Node.js 24.15 or later in the 24.x series (recommended to match CI and Docker)
 - pnpm 10+
 - Docker, for the local PostgreSQL and Mailpit sandbox
 
